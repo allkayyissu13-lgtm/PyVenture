@@ -57,14 +57,14 @@ export default function PembahasanPage() {
                     {!t.hidden && (
                       <dl className="pb-io">
                         <div>
-                          <dt>Input</dt>
+                          <dt>{t.mode === "function" ? "Pemanggilan" : "Input"}</dt>
                           <dd>
                             <pre>{show(t.input)}</pre>
                           </dd>
                         </div>
                         {t.expected !== undefined && (
                           <div>
-                            <dt>Output Diharapkan</dt>
+                            <dt>{t.mode === "function" ? "Return Diharapkan" : "Output Diharapkan"}</dt>
                             <dd>
                               <pre>{show(t.expected)}</pre>
                             </dd>
@@ -72,7 +72,7 @@ export default function PembahasanPage() {
                         )}
                         {r && (
                           <div className={r.status === "passed" ? "" : "is-bad"}>
-                            <dt>Output Kamu</dt>
+                            <dt>{t.mode === "function" ? "Return Kamu" : "Output Kamu"}</dt>
                             <dd>
                               <pre>{r.error ? lastLine(r.error) : show(r.actual)}</pre>
                             </dd>

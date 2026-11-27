@@ -86,9 +86,9 @@ function Sample({ n, sample }) {
           <Ic name="copy" size={11} /> {copied ? "Tersalin" : "Salin"}
         </button>
       </div>
-      <span className="cw-io-label">Input:</span>
+      <span className="cw-io-label">{sample.mode === "function" ? "Pemanggilan:" : "Input:"}</span>
       <pre className="cw-io">{sample.input.trimEnd()}</pre>
-      <span className="cw-io-label">Output:</span>
+      <span className="cw-io-label">{sample.mode === "function" ? "Return:" : "Output:"}</span>
       <pre className="cw-io">{sample.expected}</pre>
     </section>
   );
@@ -137,15 +137,17 @@ function Solver({ comp, problem, ended, onSubmitted }) {
       for (const s of problem.samples) {
         const r = await runProblem(comp.slug, problem.label, code, s.input);
         ms += r.time_ms;
+        const fn = s.mode === "function";
+        const actual = fn ? r.return_value ?? "(tidak ada return)" : r.stdout;
         let status = "ok";
         if (r.timed_out) status = "timeout";
         else if (r.exit_code !== 0) status = "error";
-        else if (norm(r.stdout) !== norm(s.expected)) status = "wrong";
+        else if (fn ? actual !== s.expected : norm(actual) !== norm(s.expected)) status = "wrong";
 
-        let got = r.stdout;
+        let got = actual;
         if (r.timed_out) got = "(waktu habis)";
         else if (r.exit_code !== 0) got = r.stderr.trim().split("\n").pop();
-        results.push({ status, expected: s.expected, got });
+        results.push({ status, expected: s.expected, got, fn });
       }
       setSampleRun({ results, secs: ms / 1000 });
     } catch (err) {
@@ -292,7 +294,7 @@ function Solver({ comp, problem, ended, onSubmitted }) {
                   {r.status === "ok" ? "✓" : "✗"} Sample Case {i + 1}: {STATUS[r.status]}
                 </strong>
                 <span>
-                  Expected: {oneLine(r.expected)} - Your Output: {oneLine(r.got)}
+                  Expected: {oneLine(r.expected)} - {r.fn ? "Your Return" : "Your Output"}: {oneLine(r.got)}
                 </span>
               </div>
             ))}

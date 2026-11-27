@@ -10,7 +10,7 @@ import (
 func sandboxRun(t *testing.T, code string) RunResult {
 	t.Helper()
 	r := &PythonRunner{PythonBin: "python3", Timeout: 2 * time.Second, MaxOutput: 1 << 16}
-	res, err := r.Run(context.Background(), code, "")
+	res, err := r.Run(context.Background(), code, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

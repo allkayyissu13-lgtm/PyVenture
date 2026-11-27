@@ -5,7 +5,7 @@ Semua data dan penilaian ada di sini: modul + materi, kuis pilihan ganda, tantan
 
 ## Menjalankan
 1. Jalankan SQL berurutan lewat Supabase SQL Editor (yang sudah pernah dijalankan boleh dilewati):
-   - migrasi: `000` (lewati jika `profiles` sudah ada), `001`, `002`, `003`, `006`, `007`, `008`, `009`, `010`, `011`;
+   - migrasi: `000` (lewati jika `profiles` sudah ada), `001`, `002`, `003`, `006`, `007`, `008`, `009`, `010`, `011`, `012`;
    - konten: file di `migrations/seed/` (urutan ada di `migrations/seed/README.md`).
 2. Salin `.env.example` menjadi `.env` lalu isi `DATABASE_URL` dan `JWT_SECRET`.
 3. `go mod tidy` lalu `go run .`
@@ -65,6 +65,13 @@ Semua kecuali `/api/auth/*` butuh header `Authorization: Bearer <token>`.
 ## Menambah konten sendiri
 Modul, materi (Markdown), kuis, tantangan + test case, dan kompetisi diisi lewat SQL.
 Lihat contoh lengkap di `migrations/seed/`.
+
+## Mode penilaian kode
+- Program biasa (Modul 1): dinilai dari stdout (`match_mode` `exact` / `regex`).
+- **Mode fungsi** (Modul 2–6, kompetisi; `match_mode = 'function'`): `test_cases.input` berisi pemanggilan,
+  mis. `ganjil_genap(4)`. Sandbox menjalankan kode user, memanggil ekspresi itu, lalu mengirim nilai
+  return dalam bentuk kanonik. Go membandingkannya dengan `expected_output`. Jawaban yang hanya mencetak
+  (`print`) mendapat pesan "tidak me-return nilainya". Detail: [migrations/seed/README.md](migrations/seed/README.md).
 
 ## Catatan keamanan (penting)
 Kode user dijalankan `PythonRunner` dengan sandbox berlapis, tanpa Docker:

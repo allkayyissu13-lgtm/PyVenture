@@ -10,16 +10,19 @@ const (
 	StatusSkipped       = "skipped"        // hanya untuk hasil per-test
 	StatusPassed        = "passed"         // hanya untuk hasil per-test
 
-	ModeExact = "exact"
-	ModeRegex = "regex"
+	ModeExact    = "exact"
+	ModeRegex    = "regex"
+	ModeFunction = "function" // input = ekspresi pemanggilan, expected = nilai return (kanonik)
 )
 
 // SampleTest = contoh yang ditampilkan di soal. Untuk test regex (output berubah-ubah),
 // Expected dikosongkan dan Description menjelaskan output yang diharapkan.
+// Mode "function": Input = pemanggilan (mis. ganjil_genap(4)), Expected = nilai return.
 type SampleTest struct {
 	Input       string `json:"input"`
 	Expected    string `json:"expected"`
 	Description string `json:"description,omitempty"`
+	Mode        string `json:"mode,omitempty"`
 }
 
 type Exercise struct {
@@ -73,7 +76,11 @@ type RunResponse struct {
 	TimedOut bool    `json:"timed_out"`
 	TimeMs   int64   `json:"time_ms"`
 	MemoryKB int64   `json:"memory_kb"`
-	Expected *string `json:"expected,omitempty"` // hanya jika memakai contoh test bawaan (mode exact)
+	Expected *string `json:"expected,omitempty"` // hanya jika memakai contoh test bawaan (mode exact/function)
+
+	// Mode fungsi: pemanggilan yang dijalankan dan nilai return-nya (nil = tidak ada).
+	Call        string  `json:"call,omitempty"`
+	ReturnValue *string `json:"return_value,omitempty"`
 }
 
 type TestCase struct {
@@ -91,8 +98,9 @@ type TestResult struct {
 	Input       string `json:"input,omitempty"`
 	Expected    string `json:"expected,omitempty"`
 	Description string `json:"description,omitempty"` // pengganti expected untuk test regex
-	Actual      string `json:"actual,omitempty"`
+	Actual      string `json:"actual,omitempty"`      // mode fungsi: nilai return
 	Error       string `json:"error,omitempty"`
+	Mode        string `json:"mode,omitempty"`
 }
 
 type SubmitResult struct {
@@ -129,6 +137,7 @@ type SolutionTest struct {
 	Description string `json:"description"`
 	Input       string `json:"input,omitempty"`
 	Expected    string `json:"expected,omitempty"`
+	Mode        string `json:"mode,omitempty"` // "function": Input = pemanggilan, Expected = nilai return
 }
 
 // PointsFor = poin tantangan: penuh jika benar di submit pertama, jika pernah gagal

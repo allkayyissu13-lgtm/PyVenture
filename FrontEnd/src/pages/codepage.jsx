@@ -104,6 +104,8 @@ function QuestEditor({ ex, ctx }) {
   }, [code, ex.slug]);
 
   const lineCount = Math.max(13, code.split("\n").length);
+  // Mode fungsi: dinilai dari nilai return fungsi (contoh berisi pemanggilan, mis. ganjil_genap(4)).
+  const fnMode = ex.samples?.some((s) => s.mode === "function") ?? false;
   const rules = [
     ...ex.rules.required.map((r) => "Wajib menggunakan: " + r.trim()),
     ...ex.rules.forbidden.map((r) => "Tidak boleh menggunakan: " + r.trim()),
@@ -121,14 +123,29 @@ function QuestEditor({ ex, ctx }) {
     try {
       const r = await runCode(ex.slug, code);
       const out = [cmd];
-      if (r.stdin) out.push({ kind: "out", text: "# input contoh:\n" + r.stdin.trimEnd() });
-      if (r.stdout) out.push({ kind: "out", text: r.stdout.trimEnd() });
-      if (r.timed_out) out.push({ kind: "err", text: "Waktu habis. Periksa perulangan tak berujung." });
-      else if (r.exit_code !== 0) out.push({ kind: "err", text: lastLine(r.stderr) });
-      else if (!r.stdout) out.push({ kind: "out", text: "(tidak ada output)" });
-      if (r.expected != null && !r.timed_out && r.exit_code === 0) {
-        const same = r.stdout.trimEnd() === r.expected.trimEnd();
-        out.push({ kind: same ? "ok" : "err", text: same ? "✓ Sama dengan output contoh" : "✗ Berbeda dari output contoh:\n" + r.expected });
+      if (r.call) {
+        // Mode fungsi: yang dinilai adalah nilai return, bukan print.
+        out.push({ kind: "out", text: "# memanggil: " + r.call });
+        if (r.stdout) out.push({ kind: "out", text: r.stdout.trimEnd() });
+        if (r.timed_out) out.push({ kind: "err", text: "Waktu habis. Periksa perulangan tak berujung." });
+        else if (r.exit_code !== 0) out.push({ kind: "err", text: lastLine(r.stderr) });
+        else out.push({ kind: "out", text: "return: " + (r.return_value ?? "(tidak ada)") });
+        if (r.expected != null && !r.timed_out && r.exit_code === 0) {
+          const same = r.return_value === r.expected;
+          let text = same ? "✓ Sama dengan return contoh" : "✗ Return yang diharapkan: " + r.expected;
+          if (!same && r.return_value === "None") text += "\n(Fungsimu belum me-return nilai. Gunakan return, bukan print.)";
+          out.push({ kind: same ? "ok" : "err", text });
+        }
+      } else {
+        if (r.stdin) out.push({ kind: "out", text: "# input contoh:\n" + r.stdin.trimEnd() });
+        if (r.stdout) out.push({ kind: "out", text: r.stdout.trimEnd() });
+        if (r.timed_out) out.push({ kind: "err", text: "Waktu habis. Periksa perulangan tak berujung." });
+        else if (r.exit_code !== 0) out.push({ kind: "err", text: lastLine(r.stderr) });
+        else if (!r.stdout) out.push({ kind: "out", text: "(tidak ada output)" });
+        if (r.expected != null && !r.timed_out && r.exit_code === 0) {
+          const same = r.stdout.trimEnd() === r.expected.trimEnd();
+          out.push({ kind: same ? "ok" : "err", text: same ? "✓ Sama dengan output contoh" : "✗ Berbeda dari output contoh:\n" + r.expected });
+        }
       }
       setLines(out);
       setStats({ ms: r.time_ms });
@@ -325,16 +342,26 @@ function QuestEditor({ ex, ctx }) {
             <div className="code-io">
               <div>
                 <h2 className="code-io-title">
-                  <Ic name="input" size={12} /> Format Masukan (Input)
+                  <Ic name="input" size={12} /> {fnMode ? "Parameter Fungsi" : "Format Masukan (Input)"}
                 </h2>
                 <pre className="code-io-box">{ex.input_format}</pre>
               </div>
               <div>
                 <h2 className="code-io-title is-out">
-                  <Ic name="output" size={12} /> Format Keluaran (Output)
+                  <Ic name="output" size={12} /> {fnMode ? "Nilai Return" : "Format Keluaran (Output)"}
                 </h2>
                 <pre className="code-io-box">{ex.output_format}</pre>
               </div>
+              {fnMode && ex.samples.length > 0 && (
+                <div className="code-io-wide">
+                  <h2 className="code-io-title">
+                    <Ic name="input" size={12} /> Contoh Pemanggilan → Return
+                  </h2>
+                  <pre className="code-io-box">
+                    {ex.samples.map((s) => s.input + "  →  " + s.expected).join("\n")}
+                  </pre>
+                </div>
+              )}
             </div>
           </section>
 

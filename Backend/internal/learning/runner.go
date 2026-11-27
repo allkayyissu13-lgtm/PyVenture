@@ -29,7 +29,14 @@ type RunResult struct {
 	TimedOut   bool
 	DurationMs int64 // lama proses berjalan (termasuk start interpreter)
 	MemoryKB   int64 // puncak memori (RSS); 0 jika OS tidak mendukung (hanya Linux)
+
+	// Mode fungsi: nilai return (bentuk kanonik dari sandbox_boot.py) dan apakah ada.
+	Return    string
+	HasReturn bool
 }
+
+// returnMark = penanda nilai return di akhir stdout (lihat RETURN_MARK di sandbox_boot.py).
+const returnMark = "\x00PYV-RETURN\x00"
 
 // cleanEnv: environment minimal untuk kode user (JWT_SECRET / DATABASE_URL tidak ikut).
 func cleanEnv() []string {
@@ -44,7 +51,9 @@ func cleanEnv() []string {
 // CodeRunner dibuat interface supaya grader bisa diuji dengan runner palsu,
 // dan nanti bisa diganti (mis. ke layanan sandbox) tanpa mengubah handler.
 type CodeRunner interface {
-	Run(ctx context.Context, code, stdin string) (RunResult, error)
+	// call kosong = program biasa (dinilai dari stdout); berisi ekspresi pemanggilan
+	// (mis. "ganjil_genap(4)") = mode fungsi, dinilai dari nilai return.
+	Run(ctx context.Context, code, stdin, call string) (RunResult, error)
 }
 
 // PythonRunner menjalankan kode user dengan python lokal di dalam sandbox berlapis
@@ -74,7 +83,7 @@ func (p *PythonRunner) memoryMB() int {
 	return p.MemoryMB
 }
 
-func (p *PythonRunner) Run(ctx context.Context, code, stdin string) (RunResult, error) {
+func (p *PythonRunner) Run(ctx context.Context, code, stdin, call string) (RunResult, error) {
 	dir, err := os.MkdirTemp("", "pyv-")
 	if err != nil {
 		return RunResult{}, err
@@ -106,8 +115,11 @@ func (p *PythonRunner) Run(ctx context.Context, code, stdin string) (RunResult, 
 
 		// -I : isolated mode (abaikan env PYTHON* & user site)
 		// -X utf8 : output selalu UTF-8
-		cmd = exec.CommandContext(runCtx, p.PythonBin, "-I", "-X", "utf8",
-			"-c", sandboxBoot, strconv.Itoa(p.memoryMB()), strconv.Itoa(cpuSec))
+		args := []string{"-I", "-X", "utf8", "-c", sandboxBoot, strconv.Itoa(p.memoryMB()), strconv.Itoa(cpuSec)}
+		if call != "" {
+			args = append(args, call)
+		}
+		cmd = exec.CommandContext(runCtx, p.PythonBin, args...)
 		cmd.Dir = dir
 		cmd.Env = cleanEnv()
 		cmd.Stdin = strings.NewReader(stdin)
@@ -139,10 +151,10 @@ func (p *PythonRunner) Run(ctx context.Context, code, stdin string) (RunResult, 
 	res := RunResult{
 		DurationMs: elapsed.Milliseconds(),
 		MemoryKB:   maxRSSKB(cmd.ProcessState),
-		Stdout:     stdout.String(),
 		// Path temp di traceback tidak berguna bagi user.
 		Stderr: strings.ReplaceAll(stderr.String(), dir+string(filepath.Separator), ""),
 	}
+	res.Stdout, res.Return, res.HasReturn = splitReturn(stdout)
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		res.TimedOut = true
 		return res, nil
@@ -160,13 +172,42 @@ func (p *PythonRunner) Run(ctx context.Context, code, stdin string) (RunResult, 
 
 // limitedBuffer menyimpan output sampai batas tertentu; sisanya dibuang
 // (tetap "diterima" supaya proses user tidak macet menulis ke pipe).
+// splitReturn memisahkan penanda return (yang TERAKHIR) dari output user.
+// Penanda dicari juga di ekor output, jadi tetap terbaca walau output user dipotong.
+func splitReturn(out *limitedBuffer) (stdout, ret string, ok bool) {
+	full := out.buf.String()
+	if i := strings.LastIndex(full, returnMark); i >= 0 && !out.truncated {
+		return full[:i], strings.TrimSuffix(full[i+len(returnMark):], "\n"), true
+	}
+	tail := string(out.tail)
+	if i := strings.LastIndex(tail, returnMark); i >= 0 {
+		visible := out.String()
+		if j := strings.LastIndex(visible, returnMark); j >= 0 {
+			visible = visible[:j] // penanda masih di bagian yang terlihat
+		}
+		return visible, strings.TrimSuffix(tail[i+len(returnMark):], "\n"), true
+	}
+	return out.String(), "", false
+}
+
 type limitedBuffer struct {
 	buf       bytes.Buffer
 	max       int
 	truncated bool
+	tail      []byte // 16 KB terakhir, selalu disimpan (untuk penanda return)
 }
 
+const tailSize = 16 << 10
+
 func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if len(p) >= tailSize {
+		l.tail = append(l.tail[:0], p[len(p)-tailSize:]...)
+	} else {
+		if drop := len(l.tail) + len(p) - tailSize; drop > 0 {
+			l.tail = l.tail[drop:]
+		}
+		l.tail = append(l.tail, p...)
+	}
 	remain := l.max - l.buf.Len()
 	switch {
 	case remain <= 0:

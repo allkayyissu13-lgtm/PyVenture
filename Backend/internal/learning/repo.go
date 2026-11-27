@@ -59,6 +59,9 @@ func (r *Repo) Samples(ctx context.Context, exerciseID int) ([]SampleTest, error
 			continue
 		}
 		s := SampleTest{Input: t.Input, Expected: t.Expected}
+		if t.Mode == ModeFunction {
+			s.Mode = ModeFunction
+		}
 		if t.Mode == ModeRegex {
 			s.Expected, s.Description = "", t.Description
 		}
@@ -188,6 +191,9 @@ func (r *Repo) Solution(ctx context.Context, ex *Exercise) (*Solution, error) {
 	s.Tests = make([]SolutionTest, 0, len(tests))
 	for i, t := range tests {
 		st := SolutionTest{Index: i + 1, Hidden: t.Hidden, Description: t.Description}
+		if t.Mode == ModeFunction {
+			st.Mode = ModeFunction
+		}
 		if !t.Hidden {
 			st.Input = t.Input
 			if t.Mode != ModeRegex {

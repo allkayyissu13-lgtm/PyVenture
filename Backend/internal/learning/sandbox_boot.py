@@ -146,9 +146,22 @@ def _pyv_main():
     del hook
 
     # ---------- 3. jalankan kode user ----------
+    # Mode fungsi: argumen ke-3 = ekspresi pemanggilan dari data soal, mis. "ganjil_genap(4)".
+    # Setelah kode user selesai, ekspresi itu dievaluasi dan nilai return-nya (bentuk kanonik)
+    # ditulis di akhir stdout setelah penanda RETURN_MARK. Nilai yang diharapkan TIDAK pernah ada
+    # di proses ini, jadi kode user tidak bisa mencontek jawabannya.
+    call = sys.argv[3] if len(sys.argv) > 3 else ""
     sys.argv = ["main.py"]
     user_globals = {"__name__": "__main__", "__file__": os.path.join(run_dir, "main.py"),
                     "__builtins__": __builtins__}
+
+    def report(e):
+        # Buang frame sandbox ("<string>") dan ekspresi test ("<test>") dari traceback.
+        te = traceback.TracebackException(type(e), e, e.__traceback__)
+        te.stack = traceback.StackSummary.from_list(
+            [f for f in te.stack if f.filename not in ("<string>", "<test>")])
+        sys.stderr.write("".join(te.format()))
+
     try:
         code = compile(source, "main.py", "exec")
     except SyntaxError as e:
@@ -157,14 +170,80 @@ def _pyv_main():
     try:
         exec(code, user_globals)
     except SystemExit:
-        raise
+        if not call:
+            raise
+        # Mode fungsi: exit() di level modul tidak menghentikan penilaian fungsi.
     except BaseException as e:
-        # Buang frame sandbox ("<string>", mis. hook) supaya traceback hanya berisi main.py.
-        te = traceback.TracebackException(type(e), e, e.__traceback__.tb_next)
-        te.stack = traceback.StackSummary.from_list(
-            [f for f in te.stack if f.filename != "<string>"])
-        sys.stderr.write("".join(te.format()))
+        report(e)
         sys.exit(1)
+    if not call:
+        return
+
+    expr = compile(call, "<test>", "eval")  # data soal (tepercaya); error di sini = soal rusak
+    try:
+        result = eval(expr, user_globals)
+    except NameError as e:
+        name = getattr(e, "name", None)
+        tb = e.__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        # Nama tidak ditemukan langsung di ekspresi test (bukan di dalam kode user).
+        if name and name not in user_globals and tb.tb_frame.f_code.co_filename == "<test>":
+            sys.stderr.write("NameError: fungsi '%s' belum dibuat. Pastikan nama fungsinya sama "
+                             "persis dengan yang diminta soal.\n" % name)
+        else:
+            report(e)
+        sys.exit(1)
+    except SystemExit:
+        sys.stderr.write("SystemExit: fungsi memanggil exit() sebelum me-return nilai.\n")
+        sys.exit(1)
+    except BaseException as e:
+        report(e)
+        sys.exit(1)
+
+    text = canonical(result)
+    try:
+        sys.stdout.flush()
+    except Exception:
+        pass
+    os.write(1, RETURN_MARK + text.encode("utf-8", "backslashreplace") + b"\n")
+
+
+RETURN_MARK = b"\x00PYV-RETURN\x00"
+
+
+def canonical(v, depth=0):
+    """Bentuk teks baku nilai return, supaya bisa dibandingkan persis sebagai string:
+    dict/set diurutkan, float dibulatkan 6 desimal, 5.0 dianggap sama dengan 5."""
+    if depth > 40:
+        return "<terlalu dalam>"
+    d = depth + 1
+    if v is None or isinstance(v, bool):
+        return "True" if v is True else "False" if v is False else "None"
+    if isinstance(v, int):
+        return int.__repr__(int(v))
+    if isinstance(v, float):
+        v = float(v)
+        if v != v or v in (float("inf"), float("-inf")):
+            return float.__repr__(v)
+        if v.is_integer():
+            return int.__repr__(int(v))
+        return float.__repr__(round(v, 6))
+    if isinstance(v, str):
+        return str.__repr__(str(v))
+    if isinstance(v, list):
+        return "[" + ", ".join(canonical(x, d) for x in v) + "]"
+    if isinstance(v, tuple):
+        inner = ", ".join(canonical(x, d) for x in v)
+        return "(" + inner + ("," if len(v) == 1 else "") + ")"
+    if isinstance(v, dict):
+        items = sorted((canonical(k, d), canonical(x, d)) for k, x in v.items())
+        return "{" + ", ".join(k + ": " + x for k, x in items) + "}"
+    if isinstance(v, (set, frozenset)):
+        if not v:
+            return "set()"
+        return "{" + ", ".join(sorted(canonical(x, d) for x in v)) + "}"
+    return "<" + type(v).__name__ + ">"
 
 
 _pyv_main()

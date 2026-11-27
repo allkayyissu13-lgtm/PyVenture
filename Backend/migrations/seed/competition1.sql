@@ -11,7 +11,7 @@ INSERT INTO competitions (slug, title, subtitle, description, starts_at, ends_at
 VALUES ('python-starter-challenge', $q$Python Starter Challenge: Code Your Logic$q$, $q$Solve coding challenges and improve your Python programming skills!$q$, $q$Python Starter Challenge merupakan kompetisi pemrograman yang ditujukan bagi pemula untuk mengasah kemampuan dasar dalam menggunakan bahasa Python. Peserta ditantang untuk menyelesaikan berbagai permasalahan pemrograman melalui penerapan logika, variabel, operasi aritmatika, percabangan, dan perulangan.$q$,
         now(), now() + interval '24 hours', 0,
         $q$pyVenture$q$, 'public', '3.12',
-        ARRAY[$q$Peserta wajib menggunakan Python 3.12.$q$, $q$Peserta harus mengerjakan soal sesuai instruksi yang diberikan.$q$, $q$Format input dan output harus sesuai dengan ketentuan setiap soal.$q$, $q$Peserta dapat menggunakan fitur Run Code untuk menguji program sebelum melakukan pengumpulan jawaban.$q$, $q$Setiap soal memiliki dua contoh input dan output sebagai panduan pengerjaan.$q$, $q$Pengumpulan jawaban harus dilakukan sebelum waktu kompetisi berakhir.$q$]::text[], ARRAY[$q$Total skor maksimal: 5.000 pts (Soal 1 – 800, Soal 2 – 900, Soal 3 – 1.000, Soal 4 – 1.100, Soal 5 – 1.200).$q$, $q$Jawaban benar mendapat seluruh nilai sesuai bobot soal.$q$, $q$Jawaban salah mendapat 0 pts.$q$, $q$Peserta bebas menggunakan pendekatan apa pun selama hasilnya benar.$q$, $q$Setiap soal hanya dapat memperoleh nilai maksimal satu kali.$q$, $q$Skor akhir merupakan akumulasi nilai dari seluruh soal yang berhasil dijawab dengan benar.$q$, $q$Peserta dengan skor tertinggi menempati peringkat teratas pada leaderboard.$q$, $q$Apabila terdapat skor yang sama, peserta dengan waktu penyelesaian lebih cepat mendapat peringkat lebih tinggi.$q$]::text[], 5000000, $q$+5.000 XP & Lencana GM$q$)
+        ARRAY[$q$Peserta wajib menggunakan Python 3.12.$q$, $q$Peserta harus mengerjakan soal sesuai instruksi yang diberikan.$q$, $q$Setiap soal dikerjakan dengan membuat fungsi sesuai nama yang diminta; jawaban dinilai dari nilai return fungsi (bukan print).$q$, $q$Peserta dapat menggunakan fitur Run Code untuk menguji program sebelum melakukan pengumpulan jawaban.$q$, $q$Setiap soal memiliki dua contoh pemanggilan fungsi dan nilai return-nya sebagai panduan pengerjaan.$q$, $q$Pengumpulan jawaban harus dilakukan sebelum waktu kompetisi berakhir.$q$]::text[], ARRAY[$q$Total skor maksimal: 5.000 pts (Soal 1 – 800, Soal 2 – 900, Soal 3 – 1.000, Soal 4 – 1.100, Soal 5 – 1.200).$q$, $q$Jawaban benar mendapat seluruh nilai sesuai bobot soal.$q$, $q$Jawaban salah mendapat 0 pts.$q$, $q$Peserta bebas menggunakan pendekatan apa pun selama hasilnya benar.$q$, $q$Setiap soal hanya dapat memperoleh nilai maksimal satu kali.$q$, $q$Skor akhir merupakan akumulasi nilai dari seluruh soal yang berhasil dijawab dengan benar.$q$, $q$Peserta dengan skor tertinggi menempati peringkat teratas pada leaderboard.$q$, $q$Apabila terdapat skor yang sama, peserta dengan waktu penyelesaian lebih cepat mendapat peringkat lebih tinggi.$q$]::text[], 5000000, $q$+5.000 XP & Lencana GM$q$)
 ON CONFLICT (slug) DO UPDATE SET
     title = EXCLUDED.title, subtitle = EXCLUDED.subtitle, description = EXCLUDED.description,
     penalty_minutes = EXCLUDED.penalty_minutes, created_as = EXCLUDED.created_as, access = EXCLUDED.access,
@@ -19,107 +19,101 @@ ON CONFLICT (slug) DO UPDATE SET
     prize_pool = EXCLUDED.prize_pool, reward_note = EXCLUDED.reward_note;
 
 -- Soal kompetisi = exercises dengan is_public = false (tidak muncul di Learning).
+-- Mode fungsi: peserta menulis fungsi; dinilai dari nilai return (butuh migrasi 012).
 INSERT INTO exercises (slug, title, description, difficulty, order_index,
                        input_format, output_format, solution_code, starter_code, xp, stage_id, is_public)
-SELECT v.*, $q$# Tulis kode kamu di bawah ini
-$q$, 0, NULL, false
+SELECT v.*, 0, NULL, false
 FROM (VALUES
-('psc-soal-1', $q$Jumlah Digit$q$, $q$Diberikan sebuah bilangan bulat positif N. Buatlah program untuk menghitung jumlah seluruh digit dari bilangan tersebut.$q$, 'beginner', 1,
- $q$Satu bilangan bulat N.$q$, $q$Tampilkan jumlah seluruh digit N.$q$, $q$n = input().strip()
-print(sum(int(c) for c in n))
+('psc-soal-1', $q$Jumlah Digit$q$, $q$Diberikan sebuah bilangan bulat positif N. Buatlah fungsi jumlah_digit(n) yang me-return jumlah seluruh digit dari bilangan tersebut.$q$, 'beginner', 1,
+ $q$Parameter n: bilangan bulat positif.$q$, $q$Return jumlah seluruh digit n.$q$, $q$def jumlah_digit(n):
+    return sum(int(c) for c in str(n))
+$q$,
+ $q$def jumlah_digit(n):
+    # Tulis kode kamu di sini
+    pass
 $q$),
-('psc-soal-2', $q$Bilangan Terbesar Kedua$q$, $q$Diberikan N bilangan bulat yang berbeda. Buatlah program untuk menemukan bilangan terbesar kedua dari daftar tersebut.$q$, 'beginner', 2,
- $q$Baris pertama berisi bilangan bulat N.
-Baris kedua berisi N bilangan bulat yang dipisahkan oleh spasi.$q$, $q$Tampilkan bilangan terbesar kedua.$q$, $q$n = int(input())
-a = sorted(map(int, input().split()))
-print(a[-2])
+('psc-soal-2', $q$Bilangan Terbesar Kedua$q$, $q$Diberikan list berisi N bilangan bulat yang berbeda. Buatlah fungsi terbesar_kedua(angka) yang me-return bilangan terbesar kedua dari list tersebut.$q$, 'beginner', 2,
+ $q$Parameter angka: list N bilangan bulat berbeda (N ≥ 2).$q$, $q$Return bilangan terbesar kedua.$q$, $q$def terbesar_kedua(angka):
+    return sorted(angka)[-2]
+$q$,
+ $q$def terbesar_kedua(angka):
+    # Tulis kode kamu di sini
+    pass
 $q$),
-('psc-soal-3', $q$Palindrome$q$, $q$Diberikan sebuah kata. Tentukan apakah kata tersebut merupakan palindrome, yaitu kata yang tetap sama jika dibaca dari depan maupun belakang.$q$, 'intermediate', 3,
- $q$Satu baris berisi sebuah kata.$q$, $q$Tampilkan YES jika kata merupakan palindrome, atau NO jika bukan.$q$, $q$kata = input().strip()
-print("YES" if kata == kata[::-1] else "NO")
+('psc-soal-3', $q$Palindrome$q$, $q$Diberikan sebuah kata. Buatlah fungsi palindrome(kata) yang me-return "YES" jika kata tersebut palindrome (tetap sama jika dibaca dari depan maupun belakang), atau "NO" jika bukan.$q$, 'intermediate', 3,
+ $q$Parameter kata: string huruf kecil.$q$, $q$Return "YES" atau "NO".$q$, $q$def palindrome(kata):
+    return "YES" if kata == kata[::-1] else "NO"
+$q$,
+ $q$def palindrome(kata):
+    # Tulis kode kamu di sini
+    pass
 $q$),
-('psc-soal-4', $q$Hitung Kemunculan$q$, $q$Diberikan N bilangan bulat dan sebuah bilangan X. Buatlah program untuk menghitung berapa kali bilangan X muncul dalam daftar tersebut.$q$, 'intermediate', 4,
- $q$Baris pertama berisi bilangan bulat N.
-Baris kedua berisi N bilangan bulat yang dipisahkan oleh spasi.
-Baris ketiga berisi bilangan bulat X yang akan dicari.$q$, $q$Tampilkan jumlah kemunculan bilangan X.$q$, $q$n = int(input())
-a = list(map(int, input().split()))
-x = int(input())
-print(a.count(x))
+('psc-soal-4', $q$Hitung Kemunculan$q$, $q$Diberikan list berisi N bilangan bulat dan sebuah bilangan X. Buatlah fungsi hitung_kemunculan(angka, x) yang me-return berapa kali bilangan X muncul dalam list tersebut.$q$, 'intermediate', 4,
+ $q$Parameter angka: list bilangan bulat.
+Parameter x: bilangan bulat yang dicari.$q$, $q$Return jumlah kemunculan x.$q$, $q$def hitung_kemunculan(angka, x):
+    return angka.count(x)
+$q$,
+ $q$def hitung_kemunculan(angka, x):
+    # Tulis kode kamu di sini
+    pass
 $q$),
-('psc-soal-5', $q$Geser ke Kanan$q$, $q$Diberikan sebuah daftar yang berisi N bilangan bulat dan sebuah bilangan K. Buatlah program untuk menggeser seluruh elemen daftar sebanyak K posisi ke kanan. Elemen yang melewati posisi terakhir akan kembali ke posisi awal.$q$, 'advanced', 5,
- $q$Baris pertama berisi bilangan bulat N dan K.
-Baris kedua berisi N bilangan bulat yang dipisahkan oleh spasi.$q$, $q$Tampilkan daftar setelah dilakukan pergeseran ke kanan sebanyak K posisi (dipisahkan spasi).$q$, $q$n, k = map(int, input().split())
-a = input().split()
-k %= n
-print(" ".join(a[n - k:] + a[:n - k]))
+('psc-soal-5', $q$Geser ke Kanan$q$, $q$Diberikan list berisi N bilangan bulat dan sebuah bilangan K. Buatlah fungsi geser_kanan(angka, k) yang me-return list baru hasil menggeser seluruh elemen sebanyak K posisi ke kanan. Elemen yang melewati posisi terakhir kembali ke posisi awal.$q$, 'advanced', 5,
+ $q$Parameter angka: list N bilangan bulat (N ≥ 1).
+Parameter k: bilangan bulat 0 ≤ K ≤ 1.000 (boleh lebih besar dari N).$q$, $q$Return list setelah digeser ke kanan sebanyak K posisi.$q$, $q$def geser_kanan(angka, k):
+    n = len(angka)
+    k %= n
+    return angka[n - k:] + angka[:n - k]
+$q$,
+ $q$def geser_kanan(angka, k):
+    # Tulis kode kamu di sini
+    pass
 $q$)
-) AS v(slug, title, description, difficulty, order_index, input_format, output_format, solution_code)
+) AS v(slug, title, description, difficulty, order_index, input_format, output_format, solution_code, starter_code)
 ON CONFLICT (slug) DO UPDATE SET
     title = EXCLUDED.title, description = EXCLUDED.description, difficulty = EXCLUDED.difficulty,
     order_index = EXCLUDED.order_index, input_format = EXCLUDED.input_format,
     output_format = EXCLUDED.output_format, solution_code = EXCLUDED.solution_code,
+    starter_code = EXCLUDED.starter_code,
     xp = EXCLUDED.xp, stage_id = EXCLUDED.stage_id, is_public = EXCLUDED.is_public;
 
 -- Sample 1 & 2 ditampilkan (is_hidden = false), sisanya test case tersembunyi.
 DELETE FROM test_cases WHERE exercise_id IN (SELECT id FROM exercises WHERE slug LIKE 'psc-soal-%');
 
-INSERT INTO test_cases (exercise_id, position, input, expected_output, is_hidden, description)
-SELECT e.id, v.pos, v.input, v.expected, v.hidden, v.descr
+INSERT INTO test_cases (exercise_id, position, input, expected_output, is_hidden, description, match_mode)
+SELECT e.id, v.pos, v.input, v.expected, v.hidden, v.descr, v.mode
 FROM (VALUES
-('psc-soal-1', 1, $q$123$q$, $q$6$q$, false, $q$Sample 1$q$),
-('psc-soal-1', 2, $q$4567$q$, $q$22$q$, false, $q$Sample 2$q$),
-('psc-soal-1', 3, $q$1$q$, $q$1$q$, true, $q$Hidden 1$q$),
-('psc-soal-1', 4, $q$1000000$q$, $q$1$q$, true, $q$Hidden 2$q$),
-('psc-soal-1', 5, $q$999999$q$, $q$54$q$, true, $q$Hidden 3$q$),
-('psc-soal-1', 6, $q$908070$q$, $q$24$q$, true, $q$Hidden 4$q$),
-('psc-soal-2', 1, $q$5
-10 5 8 20 15$q$, $q$15$q$, false, $q$Sample 1$q$),
-('psc-soal-2', 2, $q$4
-3 12 7 9$q$, $q$9$q$, false, $q$Sample 2$q$),
-('psc-soal-2', 3, $q$2
--5 -1$q$, $q$-5$q$, true, $q$Hidden 1$q$),
-('psc-soal-2', 4, $q$6
--1000 1000 0 999 -999 5$q$, $q$999$q$, true, $q$Hidden 2$q$),
-('psc-soal-2', 5, $q$3
-7 -3 2$q$, $q$2$q$, true, $q$Hidden 3$q$),
-('psc-soal-3', 1, $q$katak$q$, $q$YES$q$, false, $q$Sample 1$q$),
-('psc-soal-3', 2, $q$python$q$, $q$NO$q$, false, $q$Sample 2$q$),
-('psc-soal-3', 3, $q$a$q$, $q$YES$q$, true, $q$Hidden 1$q$),
-('psc-soal-3', 4, $q$abba$q$, $q$YES$q$, true, $q$Hidden 2$q$),
-('psc-soal-3', 5, $q$ab$q$, $q$NO$q$, true, $q$Hidden 3$q$),
-('psc-soal-3', 6, $q$kasurrusak$q$, $q$YES$q$, true, $q$Hidden 4$q$),
-('psc-soal-3', 7, $q$level$q$, $q$YES$q$, true, $q$Hidden 5$q$),
-('psc-soal-3', 8, $q$pyventure$q$, $q$NO$q$, true, $q$Hidden 6$q$),
-('psc-soal-4', 1, $q$6
-2 4 2 5 2 7
-2$q$, $q$3$q$, false, $q$Sample 1$q$),
-('psc-soal-4', 2, $q$5
-1 3 5 7 9
-4$q$, $q$0$q$, false, $q$Sample 2$q$),
-('psc-soal-4', 3, $q$1
--1000
--1000$q$, $q$1$q$, true, $q$Hidden 1$q$),
-('psc-soal-4', 4, $q$5
-0 0 0 0 0
-0$q$, $q$5$q$, true, $q$Hidden 2$q$),
-('psc-soal-4', 5, $q$4
-10 -10 10 -10
--10$q$, $q$2$q$, true, $q$Hidden 3$q$),
-('psc-soal-5', 1, $q$5 2
-1 2 3 4 5$q$, $q$4 5 1 2 3$q$, false, $q$Sample 1$q$),
-('psc-soal-5', 2, $q$4 1
-10 20 30 40$q$, $q$40 10 20 30$q$, false, $q$Sample 2$q$),
-('psc-soal-5', 3, $q$3 0
-7 8 9$q$, $q$7 8 9$q$, true, $q$Hidden 1$q$),
-('psc-soal-5', 4, $q$3 3
-7 8 9$q$, $q$7 8 9$q$, true, $q$Hidden 2$q$),
-('psc-soal-5', 5, $q$1 1000
--5$q$, $q$-5$q$, true, $q$Hidden 3$q$),
-('psc-soal-5', 6, $q$5 1000
-1 2 3 4 5$q$, $q$1 2 3 4 5$q$, true, $q$Hidden 4$q$),
-('psc-soal-5', 7, $q$4 7
--1 -2 -3 -4$q$, $q$-2 -3 -4 -1$q$, true, $q$Hidden 5$q$)
-) AS v(slug, pos, input, expected, hidden, descr)
+('psc-soal-1', 1, $q$jumlah_digit(123)$q$, $q$6$q$, false, $q$Sample 1$q$, 'function'),
+('psc-soal-1', 2, $q$jumlah_digit(4567)$q$, $q$22$q$, false, $q$Sample 2$q$, 'function'),
+('psc-soal-1', 3, $q$jumlah_digit(1)$q$, $q$1$q$, true, $q$Hidden 1$q$, 'function'),
+('psc-soal-1', 4, $q$jumlah_digit(1000000)$q$, $q$1$q$, true, $q$Hidden 2$q$, 'function'),
+('psc-soal-1', 5, $q$jumlah_digit(999999)$q$, $q$54$q$, true, $q$Hidden 3$q$, 'function'),
+('psc-soal-1', 6, $q$jumlah_digit(908070)$q$, $q$24$q$, true, $q$Hidden 4$q$, 'function'),
+('psc-soal-2', 1, $q$terbesar_kedua([10, 5, 8, 20, 15])$q$, $q$15$q$, false, $q$Sample 1$q$, 'function'),
+('psc-soal-2', 2, $q$terbesar_kedua([3, 12, 7, 9])$q$, $q$9$q$, false, $q$Sample 2$q$, 'function'),
+('psc-soal-2', 3, $q$terbesar_kedua([-5, -1])$q$, $q$-5$q$, true, $q$Hidden 1$q$, 'function'),
+('psc-soal-2', 4, $q$terbesar_kedua([-1000, 1000, 0, 999, -999, 5])$q$, $q$999$q$, true, $q$Hidden 2$q$, 'function'),
+('psc-soal-2', 5, $q$terbesar_kedua([7, -3, 2])$q$, $q$2$q$, true, $q$Hidden 3$q$, 'function'),
+('psc-soal-3', 1, $q$palindrome("katak")$q$, $q$'YES'$q$, false, $q$Sample 1$q$, 'function'),
+('psc-soal-3', 2, $q$palindrome("python")$q$, $q$'NO'$q$, false, $q$Sample 2$q$, 'function'),
+('psc-soal-3', 3, $q$palindrome("a")$q$, $q$'YES'$q$, true, $q$Hidden 1$q$, 'function'),
+('psc-soal-3', 4, $q$palindrome("abba")$q$, $q$'YES'$q$, true, $q$Hidden 2$q$, 'function'),
+('psc-soal-3', 5, $q$palindrome("ab")$q$, $q$'NO'$q$, true, $q$Hidden 3$q$, 'function'),
+('psc-soal-3', 6, $q$palindrome("kasurrusak")$q$, $q$'YES'$q$, true, $q$Hidden 4$q$, 'function'),
+('psc-soal-3', 7, $q$palindrome("level")$q$, $q$'YES'$q$, true, $q$Hidden 5$q$, 'function'),
+('psc-soal-3', 8, $q$palindrome("pyventure")$q$, $q$'NO'$q$, true, $q$Hidden 6$q$, 'function'),
+('psc-soal-4', 1, $q$hitung_kemunculan([2, 4, 2, 5, 2, 7], 2)$q$, $q$3$q$, false, $q$Sample 1$q$, 'function'),
+('psc-soal-4', 2, $q$hitung_kemunculan([1, 3, 5, 7, 9], 4)$q$, $q$0$q$, false, $q$Sample 2$q$, 'function'),
+('psc-soal-4', 3, $q$hitung_kemunculan([-1000], -1000)$q$, $q$1$q$, true, $q$Hidden 1$q$, 'function'),
+('psc-soal-4', 4, $q$hitung_kemunculan([0, 0, 0, 0, 0], 0)$q$, $q$5$q$, true, $q$Hidden 2$q$, 'function'),
+('psc-soal-4', 5, $q$hitung_kemunculan([10, -10, 10, -10], -10)$q$, $q$2$q$, true, $q$Hidden 3$q$, 'function'),
+('psc-soal-5', 1, $q$geser_kanan([1, 2, 3, 4, 5], 2)$q$, $q$[4, 5, 1, 2, 3]$q$, false, $q$Sample 1$q$, 'function'),
+('psc-soal-5', 2, $q$geser_kanan([10, 20, 30, 40], 1)$q$, $q$[40, 10, 20, 30]$q$, false, $q$Sample 2$q$, 'function'),
+('psc-soal-5', 3, $q$geser_kanan([7, 8, 9], 0)$q$, $q$[7, 8, 9]$q$, true, $q$Hidden 1$q$, 'function'),
+('psc-soal-5', 4, $q$geser_kanan([7, 8, 9], 3)$q$, $q$[7, 8, 9]$q$, true, $q$Hidden 2$q$, 'function'),
+('psc-soal-5', 5, $q$geser_kanan([-5], 1000)$q$, $q$[-5]$q$, true, $q$Hidden 3$q$, 'function'),
+('psc-soal-5', 6, $q$geser_kanan([1, 2, 3, 4, 5], 1000)$q$, $q$[1, 2, 3, 4, 5]$q$, true, $q$Hidden 4$q$, 'function'),
+('psc-soal-5', 7, $q$geser_kanan([-1, -2, -3, -4], 7)$q$, $q$[-2, -3, -4, -1]$q$, true, $q$Hidden 5$q$, 'function')
+) AS v(slug, pos, input, expected, hidden, descr, mode)
 JOIN exercises e ON e.slug = v.slug;
 
 -- Bobot soal: 800 / 900 / 1.000 / 1.100 / 1.200 = 5.000 pts

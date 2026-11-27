@@ -22,11 +22,20 @@ func Grade(ctx context.Context, runner CodeRunner, code string, tests []TestCase
 	overall := StatusAccepted
 
 	for i, tc := range tests {
+		fn := tc.Mode == ModeFunction
 		tr := TestResult{Index: i + 1, Hidden: tc.Hidden}
+		stdin, call := tc.Input, ""
+		if fn {
+			stdin, call, tr.Mode = "", tc.Input, ModeFunction
+		}
 
-		rr, err := runner.Run(ctx, code, tc.Input)
+		rr, err := runner.Run(ctx, code, stdin, call)
 		if err != nil {
 			return nil, err // masalah infrastruktur, bukan kesalahan user
+		}
+		actual := rr.Stdout
+		if fn {
+			actual = rr.Return
 		}
 
 		res.TimeMs = max(res.TimeMs, rr.DurationMs)
@@ -41,11 +50,19 @@ func Grade(ctx context.Context, runner CodeRunner, code string, tests []TestCase
 			if !tc.Hidden {
 				tr.Error = clip(strings.TrimSpace(rr.Stderr), 2000)
 			}
-		case matchers[i](rr.Stdout):
+		case fn && !rr.HasReturn:
+			tr.Status = StatusRuntime
+			tr.Error = "program berhenti sebelum fungsi selesai dipanggil (jangan pakai os._exit / menutup output)"
+		case matchers[i](actual):
 			tr.Status = StatusPassed
 			res.Passed++
 		default:
 			tr.Status = StatusWrong
+			if fn && rr.Return == "None" && strings.TrimSpace(rr.Stdout) != "" {
+				tr.Error = "Fungsimu mencetak (print) hasil, tapi tidak me-return nilainya. Gunakan return."
+			} else if fn && rr.Return == "None" {
+				tr.Error = "Fungsimu tidak me-return apa pun (hasilnya None). Gunakan return."
+			}
 		}
 
 		if !tc.Hidden {
@@ -56,7 +73,7 @@ func Grade(ctx context.Context, runner CodeRunner, code string, tests []TestCase
 				tr.Expected = tc.Expected
 			}
 			if tr.Status != StatusTimeout {
-				tr.Actual = clip(rr.Stdout, 2000)
+				tr.Actual = clip(actual, 2000)
 			}
 		}
 		res.Results = append(res.Results, tr)
@@ -96,6 +113,9 @@ func compileMatchers(tests []TestCase) ([]func(string) bool, error) {
 		case ModeExact, "":
 			want := normalize(tc.Expected)
 			out[i] = func(actual string) bool { return normalize(actual) == want }
+		case ModeFunction:
+			want := strings.TrimSpace(tc.Expected)
+			out[i] = func(actual string) bool { return strings.TrimSpace(actual) == want }
 		default:
 			return nil, fmt.Errorf("match_mode %q tidak dikenal (test %d)", tc.Mode, i+1)
 		}

@@ -49,15 +49,25 @@ func (j *Judge) Grade(ctx context.Context, code string, tests []TestCase) (*Subm
 
 // RunSample = tombol "Jalankan Kode": jalankan apa adanya, tidak dinilai, tidak disimpan.
 // Tanpa stdin, dipakai input contoh pertama (lengkap dengan output yang diharapkan
-// bila contoh itu bermode exact).
+// bila contoh itu bermode exact/function). Pada soal mode fungsi, "stdin" dari request
+// adalah ekspresi pemanggilan (mis. ganjil_genap(4)).
 func (j *Judge) RunSample(ctx context.Context, code string, stdin *string, tests []TestCase) (*RunResponse, error) {
 	resp := &RunResponse{}
+	fn := len(tests) > 0 && tests[0].Mode == ModeFunction
+	input := ""
 	if stdin != nil {
-		resp.Stdin = *stdin
+		input = *stdin
+		for _, t := range tests { // pemanggilan sama dengan contoh -> tampilkan expected-nya
+			if !t.Hidden && t.Input == input && t.Mode != ModeRegex {
+				exp := t.Expected
+				resp.Expected = &exp
+				break
+			}
+		}
 	} else {
 		for _, t := range tests {
 			if !t.Hidden {
-				resp.Stdin = t.Input
+				input = t.Input
 				if t.Mode != ModeRegex {
 					exp := t.Expected
 					resp.Expected = &exp
@@ -66,15 +76,26 @@ func (j *Judge) RunSample(ctx context.Context, code string, stdin *string, tests
 			}
 		}
 	}
+	call := ""
+	if fn {
+		call = input
+		resp.Call = input
+	} else {
+		resp.Stdin = input
+	}
 
 	release, err := j.acquire()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	rr, err := j.runner.Run(ctx, code, resp.Stdin)
+	rr, err := j.runner.Run(ctx, code, resp.Stdin, call)
 	if err != nil {
 		return nil, err
+	}
+	if rr.HasReturn {
+		ret := rr.Return
+		resp.ReturnValue = &ret
 	}
 	resp.Stdout, resp.Stderr, resp.ExitCode = rr.Stdout, rr.Stderr, rr.ExitCode
 	resp.TimedOut, resp.TimeMs, resp.MemoryKB = rr.TimedOut, rr.DurationMs, rr.MemoryKB

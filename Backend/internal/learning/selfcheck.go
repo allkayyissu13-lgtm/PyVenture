@@ -27,7 +27,7 @@ print("OK" if not bocor else "BOCOR: " + ", ".join(bocor))
 // SelfCheck menjalankan kode uji lewat runner dan memastikan sandbox benar-benar
 // memblokir akses berbahaya. Dipanggil sekali saat server start.
 func (p *PythonRunner) SelfCheck(ctx context.Context) error {
-	res, err := p.Run(ctx, selfCheckCode, "")
+	res, err := p.Run(ctx, selfCheckCode, "", "")
 	if err != nil {
 		return fmt.Errorf("self-check sandbox tidak bisa jalan: %w", err)
 	}

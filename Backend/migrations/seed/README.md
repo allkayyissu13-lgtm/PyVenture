@@ -1,7 +1,7 @@
 # Seed konten PyVenture
 
 Isi dari dokumen di folder `Modul Dasar/` (materi, latihan test case, kuis, kompetisi).
-Jalankan lewat Supabase SQL Editor **setelah** migrasi `000`–`011`, dengan urutan:
+Jalankan lewat Supabase SQL Editor **setelah** migrasi `000`–`012`, dengan urutan:
 
 | Urutan | File | Isi |
 |---|---|---|
@@ -13,6 +13,20 @@ Jalankan lewat Supabase SQL Editor **setelah** migrasi `000`–`011`, dengan uru
 
 `learningN.sql` dan `quizN.sql` butuh `stageN.sql` sudah dijalankan. Selain file `00`, semua file aman
 dijalankan ulang: konten diperbarui, sedangkan progres, catatan, dan riwayat user tetap tersimpan.
+
+> **Sudah pernah seed sebelum mode fungsi?** Cukup jalankan `012_function_mode.sql`, lalu
+> `learning2.sql` … `learning6.sql` dan `competition1.sql` lagi. Progres user tetap aman (slug tidak berubah).
+
+## Mode penilaian
+- **Modul 1**: dinilai dari output `print()` (materinya memang `print()` dan `input()`). `match_mode = 'exact'`.
+- **Modul 2–6 dan kompetisi**: **mode fungsi** (`match_mode = 'function'`). User menulis fungsi/class;
+  backend memanggilnya dengan ekspresi di `test_cases.input` (mis. `ganjil_genap(4)`) dan mencocokkan
+  **nilai return**-nya dengan `expected_output` (bentuk kanonik, mis. `'genap'`, `[1, 2, 3]`, `{1, 2}`).
+  `print()` tetap boleh untuk debugging, tapi tidak dinilai. Nilai yang diharapkan tidak pernah dikirim ke
+  proses user, dan test tersembunyi memakai argumen lain, jadi jawaban yang dihafal (hardcode) gagal.
+- Bentuk kanonik: dict/set diurutkan, float dibulatkan 6 desimal, `5.0` dianggap sama dengan `5`
+  (lihat `canonical()` di `internal/learning/sandbox_boot.py`). Tulis `expected_output` dengan menjalankan
+  kunci jawaban, jangan diketik manual.
 
 ## Ringkasan nilai
 - Per modul: 3 Easy × 10 + 2 Medium × 30 + 1 Hard × 50 = **140 poin**, kuis 5 × 2 = **10 poin**.
