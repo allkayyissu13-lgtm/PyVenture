@@ -1,9 +1,12 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar.jsx";
 import LiveStandings from "../components/LiveStandings.jsx";
 import NewCompetitionDialog from "../components/NewCompetitionDialog.jsx";
-import { addCompetition, formatRupiah, getAllCompetitions } from "../data/competitions.js";
+import PageState from "../components/PageState.jsx";
+import { createCompetition, getCompetitionLeaderboard, getCompetitions } from "../lib/api.js";
+import { formatRupiah } from "../lib/format.js";
+import { useApi } from "../lib/useApi.js";
 import { formatRemaining, useNow } from "../lib/useNow.js";
 import "./competitionpage.css";
 
@@ -14,15 +17,22 @@ const BookIcon = () => (
   </svg>
 );
 
-export default function CompetitionPage() {
-  const now = useNow();
-  const [list, setList] = useState(getAllCompetitions);
-  const [dialogOpen, setDialogOpen] = useState(false);
+const STATE_LABEL = { upcoming: "Segera Dimulai", running: "Sedang Berlangsung", finished: "Selesai" };
 
-  const handleCreate = (data) => {
-    addCompetition(data);
-    setList(getAllCompetitions());
-    setDialogOpen(false);
+export default function CompetitionPage() {
+  const navigate = useNavigate();
+  const now = useNow();
+  const { data: list, error, reload } = useApi(getCompetitions, []);
+  const [dialog, setDialog] = useState(null); // null | { busy, error }
+
+  const handleCreate = async (data) => {
+    setDialog({ busy: true, error: "" });
+    try {
+      const c = await createCompetition(data);
+      navigate("/kompetisi/" + c.slug);
+    } catch (err) {
+      setDialog({ busy: false, error: err.message });
+    }
   };
 
   return (
@@ -38,69 +48,85 @@ export default function CompetitionPage() {
             </span>
             <h1>Arena Kompetisi &amp; Turnamen Koding</h1>
             <p>
-              Tantang kemampuan sintaksis, kecepatan algoritma, dan optimasi Big-O realtime. Setiap
-              kompetisi dilengkapi papan peringkat independen terverifikasi runtime.
+              Tantang kemampuan logika dan kecepatanmu. Setiap kompetisi punya papan peringkat sendiri,
+              dan semua jawaban dinilai langsung oleh server.
             </p>
           </div>
-          <button type="button" className="comp-new" onClick={() => setDialogOpen(true)}>
+          <button type="button" className="comp-new" onClick={() => setDialog({ busy: false, error: "" })}>
             + New Competitions
           </button>
         </section>
 
         {/* ---------- Daftar kompetisi ---------- */}
-        {list.map((c) => {
-          const time = formatRemaining(c.endsAt - now);
-          const ended = time === null;
-          return (
-            <article className="comp-card" key={c.id} aria-label={c.name}>
-              <div className="comp-card-main">
-                <div className="comp-tags">
-                  <span className={"comp-live" + (ended ? " is-ended" : "")}>
-                    <i /> {ended ? "Selesai" : "Sedang Berlangsung"}
-                  </span>
-                  {c.privacy === "private" && <span className="comp-private">Private</span>}
-                </div>
-
-                <h2 className="comp-name">{c.name}</h2>
-                <p className="comp-desc">{c.desc}</p>
-
-                <div className="comp-stats">
-                  <div>
-                    <span className="comp-stat-label">Sisa Waktu</span>
-                    <strong className="comp-timer" role="timer">
-                      {time ?? "00:00:00"} <small>HRS</small>
-                    </strong>
+        {!list ? (
+          <PageState error={error} onRetry={reload} />
+        ) : list.length === 0 ? (
+          <p className="comp-desc">Belum ada kompetisi. Buat yang pertama!</p>
+        ) : (
+          list.map((c) => {
+            const target = c.state === "upcoming" ? c.starts_at : c.ends_at;
+            const time = c.state === "finished" ? null : formatRemaining(Date.parse(target) - now);
+            return (
+              <article className="comp-card" key={c.slug} aria-label={c.title}>
+                <div className="comp-card-main">
+                  <div className="comp-tags">
+                    <span className={"comp-live" + (c.state === "finished" ? " is-ended" : "")}>
+                      <i /> {STATE_LABEL[c.state]}
+                    </span>
+                    {c.access === "private" && <span className="comp-private">Private</span>}
                   </div>
-                  <div>
-                    <span className="comp-stat-label">Total Hadiah Pool</span>
-                    <strong className="comp-prize">{formatRupiah(c.prizePool)}</strong>
-                    {c.rewardNote && <span className="comp-prize-note">{c.rewardNote}</span>}
+
+                  <h2 className="comp-name">{c.title}</h2>
+                  <p className="comp-desc">{c.subtitle || c.description}</p>
+
+                  <div className="comp-stats">
+                    <div>
+                      <span className="comp-stat-label">{c.state === "upcoming" ? "Dimulai Dalam" : "Sisa Waktu"}</span>
+                      <strong className="comp-timer" role="timer">
+                        {time ?? "00:00:00"} <small>HRS</small>
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="comp-stat-label">Total Hadiah Pool</span>
+                      <strong className="comp-prize">{formatRupiah(c.prize_pool)}</strong>
+                      {c.reward_note && <span className="comp-prize-note">{c.reward_note}</span>}
+                    </div>
+                  </div>
+
+                  <div className="comp-actions">
+                    <Link to={"/kompetisi/" + c.slug} className="comp-btn-amber">
+                      Mulai Eksekusi Koding
+                    </Link>
+                    <Link to={"/kompetisi/" + c.slug} className="comp-btn-ghost">
+                      <BookIcon /> Lihat Soal &amp; Aturan
+                    </Link>
                   </div>
                 </div>
 
-                <div className="comp-actions">
-                  <Link to={"/kompetisi/" + c.id} className="comp-btn-amber">
-                    Mulai Eksekusi Koding
-                  </Link>
-                  <Link to={"/kompetisi/" + c.id} className="comp-btn-ghost">
-                    <BookIcon /> Lihat Soal &amp; Aturan
-                  </Link>
-                </div>
-              </div>
-
-              <LiveStandings entries={c.standings} />
-            </article>
-          );
-        })}
+                <CardStandings slug={c.slug} />
+              </article>
+            );
+          })
+        )}
       </main>
 
       <footer className="comp-footer">
         © 2026 PyVenture Expedition Corp. All rights reserved. Built for deep-flow learning.
       </footer>
 
-      {dialogOpen && (
-        <NewCompetitionDialog onCancel={() => setDialogOpen(false)} onCreate={handleCreate} />
+      {dialog && (
+        <NewCompetitionDialog
+          onCancel={() => setDialog(null)}
+          onCreate={handleCreate}
+          busy={dialog.busy}
+          error={dialog.error}
+        />
       )}
     </div>
   );
+}
+
+function CardStandings({ slug }) {
+  const { data } = useApi(() => getCompetitionLeaderboard(slug), [slug]);
+  return <LiveStandings entries={data?.entries ?? []} />;
 }

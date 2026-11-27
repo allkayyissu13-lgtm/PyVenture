@@ -5,36 +5,37 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+
+	"github.com/lib/pq"
 )
 
 var ErrNotFound = errors.New("not found")
 
 type Repo struct{ DB *sql.DB }
 
-// states menghitung status SEMUA stage milik satu user dalam satu query.
+// states menghitung status SEMUA modul milik satu user dalam satu query.
 //
-// Urutan global stage = (nomor level, posisi stage). Aturan:
-//   - stage pertama selalu terbuka;
-//   - stage berikutnya terbuka kalau stage sebelumnya (LAG) sudah selesai;
-//   - stage selesai bila semua studi kasusnya sudah accepted; kalau stage tidak
-//     punya studi kasus, selesai bila semua sub-materinya sudah ditandai; kalau
-//     kosong dua-duanya, dianggap selesai agar tidak menghalangi jalur.
+// Urutan global = (nomor level, posisi stage). Aturan:
+//   - modul pertama selalu terbuka;
+//   - modul berikutnya terbuka kalau modul sebelumnya (LAG) sudah selesai;
+//   - modul selesai bila kuisnya lulus (jika punya kuis) DAN semua tantangannya Success;
+//     modul tanpa tantangan & tanpa kuis selesai bila semua sub-materinya ditandai;
+//     kosong semua dianggap selesai agar tidak menghalangi jalur.
 func (r *Repo) states(ctx context.Context, userID string) ([]StageState, error) {
 	rows, err := r.DB.QueryContext(ctx, `
 		WITH ordered AS (
 			SELECT s.id, s.slug, s.title, s.description, s.position,
+			       COALESCE(s.module_number, 0) AS module_number, s.chapter_title,
+			       s.learning_objectives, s.total_minutes,
 			       l.number AS level_number, l.title AS level_title, l.description AS level_description,
 			       ROW_NUMBER() OVER (ORDER BY l.number, s.position) AS seq
 			FROM stages s JOIN levels l ON l.id = s.level_id
 		),
-		solved_ex AS (
-			SELECT DISTINCT exercise_id FROM submissions
-			WHERE profile_id = $1 AND status = 'accepted'
-		),
 		ex AS (
-			SELECT e.stage_id, COUNT(*) AS total, COUNT(se.exercise_id) AS solved
-			FROM exercises e LEFT JOIN solved_ex se ON se.exercise_id = e.id
-			WHERE e.stage_id IS NOT NULL
+			SELECT e.stage_id, COUNT(*) AS total, COUNT(p.solved_at) AS solved
+			FROM exercises e
+			LEFT JOIN exercise_progress p ON p.exercise_id = e.id AND p.profile_id = $1
+			WHERE e.stage_id IS NOT NULL AND e.is_public
 			GROUP BY e.stage_id
 		),
 		sec AS (
@@ -43,23 +44,34 @@ func (r *Repo) states(ctx context.Context, userID string) ([]StageState, error) 
 			LEFT JOIN section_progress sp ON sp.section_id = ms.id AND sp.profile_id = $1
 			GROUP BY ms.stage_id
 		),
+		quiz AS (
+			SELECT q.stage_id,
+			       EXISTS (SELECT 1 FROM quiz_attempts a
+			               WHERE a.profile_id = $1 AND a.stage_id = q.stage_id AND a.passed) AS passed
+			FROM quiz_questions q WHERE q.is_active
+			GROUP BY q.stage_id
+		),
 		stat AS (
 			SELECT o.*,
 			       COALESCE(ex.total, 0)  AS ex_total,  COALESCE(ex.solved, 0) AS ex_solved,
-			       COALESCE(sec.total, 0) AS sec_total, COALESCE(sec.done, 0)  AS sec_done
+			       COALESCE(sec.total, 0) AS sec_total, COALESCE(sec.done, 0)  AS sec_done,
+			       quiz.stage_id IS NOT NULL AS quiz_required, COALESCE(quiz.passed, false) AS quiz_passed
 			FROM ordered o
-			LEFT JOIN ex  ON ex.stage_id  = o.id
-			LEFT JOIN sec ON sec.stage_id = o.id
+			LEFT JOIN ex   ON ex.stage_id   = o.id
+			LEFT JOIN sec  ON sec.stage_id  = o.id
+			LEFT JOIN quiz ON quiz.stage_id = o.id
 		),
 		fin AS (
 			SELECT stat.*,
-			       CASE WHEN ex_total  > 0 THEN ex_solved = ex_total
-			            WHEN sec_total > 0 THEN sec_done  = sec_total
+			       CASE WHEN ex_total > 0 OR quiz_required
+			                THEN (NOT quiz_required OR quiz_passed) AND ex_solved = ex_total
+			            WHEN sec_total > 0 THEN sec_done = sec_total
 			            ELSE true END AS completed
 			FROM stat
 		)
 		SELECT level_number, level_title, level_description, id, slug, title, description, position,
-		       ex_total, ex_solved, sec_total, sec_done, completed,
+		       module_number, chapter_title, learning_objectives, total_minutes,
+		       ex_total, ex_solved, sec_total, sec_done, quiz_required, quiz_passed, completed,
 		       COALESCE(LAG(completed) OVER (ORDER BY seq), true) AS prev_completed
 		FROM fin ORDER BY seq`, userID)
 	if err != nil {
@@ -72,9 +84,13 @@ func (r *Repo) states(ctx context.Context, userID string) ([]StageState, error) 
 		var s StageState
 		var completed, prevCompleted bool
 		if err := rows.Scan(&s.LevelNumber, &s.LevelTitle, &s.LevelDescription, &s.ID, &s.Slug, &s.Title,
-			&s.Description, &s.Position, &s.ExercisesTotal, &s.ExercisesSolved, &s.SectionsTotal,
-			&s.SectionsDone, &completed, &prevCompleted); err != nil {
+			&s.Description, &s.Position, &s.ModuleNumber, &s.ChapterTitle, pq.Array(&s.LearningObjectives),
+			&s.TotalMinutes, &s.ExercisesTotal, &s.ExercisesSolved, &s.SectionsTotal, &s.SectionsDone,
+			&s.QuizRequired, &s.QuizPassed, &completed, &prevCompleted); err != nil {
 			return nil, err
+		}
+		if s.LearningObjectives == nil {
+			s.LearningObjectives = []string{}
 		}
 		switch {
 		case !prevCompleted:
@@ -98,12 +114,20 @@ func (r *Repo) Map(ctx context.Context, userID string) ([]MapLevel, error) {
 }
 
 func (r *Repo) StageBySlug(ctx context.Context, userID, slug string) (*StageState, error) {
+	return r.findStage(ctx, userID, func(s StageState) bool { return s.Slug == slug })
+}
+
+func (r *Repo) stageByID(ctx context.Context, userID string, id int) (*StageState, error) {
+	return r.findStage(ctx, userID, func(s StageState) bool { return s.ID == id })
+}
+
+func (r *Repo) findStage(ctx context.Context, userID string, match func(StageState) bool) (*StageState, error) {
 	st, err := r.states(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	for i := range st {
-		if st[i].Slug == slug {
+		if match(st[i]) {
 			return &st[i], nil
 		}
 	}
@@ -112,32 +136,34 @@ func (r *Repo) StageBySlug(ctx context.Context, userID, slug string) (*StageStat
 
 var tierLetter = map[string]string{"beginner": "E", "intermediate": "M", "advanced": "H"}
 
-// Challenges mengembalikan semua challenge sebuah stage, diurutkan per tingkat
+// Challenges mengembalikan semua tantangan sebuah modul, diurutkan per tingkat
 // (E -> M -> H) lalu urutan latihan, lengkap dengan kode (E1, E2, M1, ...) dan status.
 //
-// Aturan kunci berurutan: challenge yang sudah accepted = done; yang pertama belum
-// selesai = current; sisanya = locked. Jika stage-nya sendiri terkunci, semua locked.
-func (r *Repo) Challenges(ctx context.Context, userID string, stageID int, stageLocked bool) ([]ExerciseItem, error) {
+// Aturan kunci berurutan: tantangan yang sudah Success = done; yang pertama belum
+// selesai = current; sisanya = locked. Bila modul terkunci atau kuisnya belum lulus,
+// semua yang belum selesai locked.
+func (r *Repo) Challenges(ctx context.Context, userID string, st *StageState) ([]ExerciseItem, error) {
 	rows, err := r.DB.QueryContext(ctx, `
-		SELECT e.id, e.slug, e.title, e.difficulty, e.xp,
-		       COALESCE(bool_or(s.status = 'accepted'), false), COUNT(s.id) > 0
+		SELECT e.id, e.slug, e.title, e.difficulty, e.xp, e.estimated_minutes,
+		       COALESCE(p.points_awarded, 0), p.solved_at IS NOT NULL, p.first_submit_at IS NOT NULL
 		FROM exercises e
-		LEFT JOIN submissions s ON s.exercise_id = e.id AND s.profile_id = $2
-		WHERE e.stage_id = $1
-		GROUP BY e.id
+		LEFT JOIN exercise_progress p ON p.exercise_id = e.id AND p.profile_id = $2
+		WHERE e.stage_id = $1 AND e.is_public
 		ORDER BY CASE e.difficulty WHEN 'beginner' THEN 1 WHEN 'intermediate' THEN 2 ELSE 3 END,
-		         e.order_index, e.id`, stageID, userID)
+		         e.order_index, e.id`, st.ID, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
+	open := st.ChallengesOpen()
 	out := []ExerciseItem{}
 	perTier := map[string]int{}
 	foundCurrent := false
 	for rows.Next() {
 		var it ExerciseItem
-		if err := rows.Scan(&it.ID, &it.Slug, &it.Title, &it.Difficulty, &it.XP, &it.Solved, &it.Attempted); err != nil {
+		if err := rows.Scan(&it.ID, &it.Slug, &it.Title, &it.Difficulty, &it.XP, &it.Minutes,
+			&it.Points, &it.Solved, &it.Attempted); err != nil {
 			return nil, err
 		}
 		letter := tierLetter[it.Difficulty]
@@ -145,11 +171,9 @@ func (r *Repo) Challenges(ctx context.Context, userID string, stageID int, stage
 		it.Code = letter + strconv.Itoa(perTier[letter])
 
 		switch {
-		case stageLocked:
-			it.State = ChallengeLocked
 		case it.Solved:
 			it.State = ChallengeDone
-		case !foundCurrent:
+		case open && !foundCurrent:
 			it.State = ChallengeCurrent
 			foundCurrent = true
 		default:
@@ -160,39 +184,32 @@ func (r *Repo) Challenges(ctx context.Context, userID string, stageID int, stage
 	return out, rows.Err()
 }
 
-// ExerciseContext menyusun data header halaman eksekusi kode untuk satu latihan.
-func (r *Repo) ExerciseContext(ctx context.Context, userID, exerciseSlug string) (*ExerciseContext, error) {
+// exerciseStage mengembalikan modul pemilik sebuah tantangan publik.
+func (r *Repo) exerciseStage(ctx context.Context, userID, where string, arg any) (*StageState, error) {
 	var stageID sql.NullInt64
-	err := r.DB.QueryRowContext(ctx, `SELECT stage_id FROM exercises WHERE slug = $1`, exerciseSlug).Scan(&stageID)
+	err := r.DB.QueryRowContext(ctx, `SELECT stage_id FROM exercises WHERE is_public AND `+where, arg).Scan(&stageID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !stageID.Valid) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	return r.stageByID(ctx, userID, int(stageID.Int64))
+}
 
-	states, err := r.states(ctx, userID)
+// ExerciseContext menyusun data header halaman eksekusi kode untuk satu tantangan.
+func (r *Repo) ExerciseContext(ctx context.Context, userID, exerciseSlug string) (*ExerciseContext, error) {
+	st, err := r.exerciseStage(ctx, userID, "slug = $1", exerciseSlug)
 	if err != nil {
 		return nil, err
 	}
-	var st *StageState
-	for i := range states {
-		if states[i].ID == int(stageID.Int64) {
-			st = &states[i]
-		}
-	}
-	if st == nil {
-		return nil, ErrNotFound
-	}
-
-	locked := st.State == StateLocked
-	chs, err := r.Challenges(ctx, userID, st.ID, locked)
+	chs, err := r.Challenges(ctx, userID, st)
 	if err != nil {
 		return nil, err
 	}
 	c := &ExerciseContext{
-		TrackTitle: st.LevelTitle, LevelNumber: st.LevelNumber, Bab: st.Position,
-		StageSlug: st.Slug, StageTitle: st.Title, Challenges: chs, StageLocked: locked,
+		TrackTitle: st.LevelTitle, LevelNumber: st.LevelNumber, Bab: st.ModuleNumber,
+		StageSlug: st.Slug, StageTitle: st.Title, Challenges: chs, StageLocked: st.State == StateLocked,
 	}
 	for _, it := range chs {
 		if it.Slug == exerciseSlug {
@@ -226,7 +243,7 @@ func (r *Repo) Sections(ctx context.Context, userID string, stageID int) ([]Sect
 	return out, rows.Err()
 }
 
-// SectionStageID mengembalikan stage pemilik sebuah sub-materi.
+// SectionStageID mengembalikan modul pemilik sebuah sub-materi.
 func (r *Repo) SectionStageID(ctx context.Context, sectionID int) (int, error) {
 	var stageID int
 	err := r.DB.QueryRowContext(ctx, `SELECT stage_id FROM module_sections WHERE id = $1`, sectionID).Scan(&stageID)
@@ -236,38 +253,28 @@ func (r *Repo) SectionStageID(ctx context.Context, sectionID int) (int, error) {
 	return stageID, err
 }
 
-// StageUnlocked dipakai handler Note/Complete agar sub-materi stage yang
+// StageUnlocked dipakai handler Note/Complete agar sub-materi modul yang
 // masih terkunci tidak bisa dimanipulasi.
 func (r *Repo) StageUnlocked(ctx context.Context, userID string, stageID int) (bool, error) {
-	st, err := r.states(ctx, userID)
+	st, err := r.stageByID(ctx, userID, stageID)
 	if err != nil {
 		return false, err
 	}
-	for _, s := range st {
-		if s.ID == stageID {
-			return s.State != StateLocked, nil
-		}
-	}
-	return false, ErrNotFound
+	return st.State != StateLocked, nil
 }
 
-// ExerciseUnlocked memenuhi interface learning.Gate. Sebuah latihan boleh dibuka
-// bila stage-nya terbuka DAN challenge-nya tidak berstatus locked (challenge
-// sebelumnya di stage itu sudah selesai). Latihan tanpa stage bebas.
+// ExerciseUnlocked memenuhi interface learning.Gate. Tantangan boleh dibuka bila
+// modulnya terbuka, kuisnya lulus, dan tantangan itu tidak berstatus locked.
+// Tantangan tanpa modul (atau bukan publik) tidak bisa dibuka lewat Learning.
 func (r *Repo) ExerciseUnlocked(ctx context.Context, userID string, exerciseID int) (bool, error) {
-	var stageID sql.NullInt64
-	err := r.DB.QueryRowContext(ctx, `SELECT stage_id FROM exercises WHERE id = $1`, exerciseID).Scan(&stageID)
-	if err != nil {
+	st, err := r.exerciseStage(ctx, userID, "id = $1", exerciseID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || !st.ChallengesOpen() {
 		return false, err
 	}
-	if !stageID.Valid {
-		return true, nil
-	}
-	open, err := r.StageUnlocked(ctx, userID, int(stageID.Int64))
-	if err != nil || !open {
-		return false, err
-	}
-	items, err := r.Challenges(ctx, userID, int(stageID.Int64), false)
+	items, err := r.Challenges(ctx, userID, st)
 	if err != nil {
 		return false, err
 	}
@@ -300,23 +307,18 @@ func (r *Repo) CompleteSection(ctx context.Context, userID string, sectionID int
 	return err
 }
 
+// Progress = ringkasan dashboard: XP (dari view user_scores), level, modul, badge.
 func (r *Repo) Progress(ctx context.Context, userID string) (*Progress, error) {
-	p := &Progress{}
+	p := &Progress{Badges: []Badge{}}
 	err := r.DB.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(e.xp), 0), COUNT(*)
-		FROM exercises e
-		WHERE EXISTS (SELECT 1 FROM submissions s
-		              WHERE s.exercise_id = e.id AND s.profile_id = $1 AND s.status = 'accepted')`, userID,
-	).Scan(&p.TotalXP, &p.ExercisesSolved)
+		SELECT username, xp, exercises_solved,
+		       (SELECT COUNT(*) FROM section_progress WHERE profile_id = $1 AND completed_at IS NOT NULL)
+		FROM user_scores WHERE profile_id = $1`, userID,
+	).Scan(&p.Username, &p.TotalXP, &p.ExercisesSolved, &p.SectionsDone)
 	if err != nil {
 		return nil, err
 	}
-	err = r.DB.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM section_progress WHERE profile_id = $1 AND completed_at IS NOT NULL`, userID,
-	).Scan(&p.SectionsDone)
-	if err != nil {
-		return nil, err
-	}
+	p.Level, p.LevelName, p.LevelStartXP, p.NextLevelXP = LevelFor(p.TotalXP)
 
 	st, err := r.states(ctx, userID)
 	if err != nil {
@@ -328,8 +330,25 @@ func (r *Repo) Progress(ctx context.Context, userID string) (*Progress, error) {
 		case s.State == StateCompleted:
 			p.StagesCompleted++
 		case s.State == StateUnlocked && p.CurrentStage == "":
-			p.CurrentStage = s.Slug
+			p.CurrentStage, p.CurrentStageTitle = s.Slug, s.Title
 		}
 	}
-	return p, nil
+
+	rows, err := r.DB.QueryContext(ctx, `
+		SELECT b.code, b.name, b.category, b.description, ub.earned_at
+		FROM badges b
+		LEFT JOIN user_badges ub ON ub.badge_id = b.id AND ub.profile_id = $1
+		ORDER BY b.position`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b Badge
+		if err := rows.Scan(&b.Code, &b.Name, &b.Category, &b.Description, &b.EarnedAt); err != nil {
+			return nil, err
+		}
+		p.Badges = append(p.Badges, b)
+	}
+	return p, rows.Err()
 }

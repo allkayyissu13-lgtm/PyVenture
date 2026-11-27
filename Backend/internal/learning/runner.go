@@ -3,14 +3,24 @@ package learning
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// sandboxBoot dijalankan python sebelum kode user: batas resource + audit hook
+// yang memblokir jaringan, subprocess, dan file di luar folder kerja.
+//
+//go:embed sandbox_boot.py
+var sandboxBoot string
 
 type RunResult struct {
 	Stdout     string
@@ -37,12 +47,31 @@ type CodeRunner interface {
 	Run(ctx context.Context, code, stdin string) (RunResult, error)
 }
 
-// PythonRunner menjalankan kode user dengan `python3` lokal.
-// PERHATIAN: ini bukan sandbox sungguhan (lihat catatan keamanan di README).
+// PythonRunner menjalankan kode user dengan python lokal di dalam sandbox berlapis
+// (lihat sandbox_boot.py dan sandbox_linux.go). Menahan kode iseng, tetapi bukan
+// pengganti isolasi container/VM (lihat catatan keamanan di README).
 type PythonRunner struct {
 	PythonBin string
 	Timeout   time.Duration
 	MaxOutput int // byte
+	MemoryMB  int // batas memori proses user; 0 = 256
+
+	// Indeks tingkat isolasi proses yang dipakai (lihat isolationLevels). Naik
+	// sekali-jalan jika platform menolak tingkat yang lebih kuat.
+	level atomic.Int32
+}
+
+// Isolation menjelaskan tingkat isolasi proses yang sedang dipakai.
+func (p *PythonRunner) Isolation() string {
+	levels := isolationLevels()
+	return levels[min(int(p.level.Load()), len(levels)-1)].name
+}
+
+func (p *PythonRunner) memoryMB() int {
+	if p.MemoryMB <= 0 {
+		return 256
+	}
+	return p.MemoryMB
 }
 
 func (p *PythonRunner) Run(ctx context.Context, code, stdin string) (RunResult, error) {
@@ -52,27 +81,56 @@ func (p *PythonRunner) Run(ctx context.Context, code, stdin string) (RunResult, 
 	}
 	defer os.RemoveAll(dir)
 
-	if err := os.WriteFile(filepath.Join(dir, "main.py"), []byte(code), 0o600); err != nil {
+	mainPy := filepath.Join(dir, "main.py")
+	if err := os.WriteFile(mainPy, []byte(code), 0o600); err != nil {
 		return RunResult{}, err
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 
-	// -I : isolated mode (abaikan env PYTHON* & user site)
-	// -X utf8 : output selalu UTF-8
-	cmd := exec.CommandContext(runCtx, p.PythonBin, "-I", "-X", "utf8", "main.py")
-	cmd.Dir = dir
-	cmd.Env = cleanEnv()
-	cmd.Stdin = strings.NewReader(stdin)
-	cmd.WaitDelay = 500 * time.Millisecond
+	// Batas CPU kernel sedikit di atas batas waktu, jadi yang biasanya memotong
+	// tetap timeout di sini (dan TimedOut terisi dengan benar).
+	cpuSec := int((p.Timeout+time.Second-1)/time.Second) + 1
 
-	stdout := &limitedBuffer{max: p.MaxOutput}
-	stderr := &limitedBuffer{max: p.MaxOutput}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-
+	var cmd *exec.Cmd
+	var stdout, stderr *limitedBuffer
 	start := time.Now()
-	runErr := cmd.Run()
+	for {
+		levels := isolationLevels()
+		idx := min(int(p.level.Load()), len(levels)-1)
+		iso := levels[idx]
+		if err := prepareRunDir(dir, mainPy, iso); err != nil {
+			return RunResult{}, err
+		}
+
+		// -I : isolated mode (abaikan env PYTHON* & user site)
+		// -X utf8 : output selalu UTF-8
+		cmd = exec.CommandContext(runCtx, p.PythonBin, "-I", "-X", "utf8",
+			"-c", sandboxBoot, strconv.Itoa(p.memoryMB()), strconv.Itoa(cpuSec))
+		cmd.Dir = dir
+		cmd.Env = cleanEnv()
+		cmd.Stdin = strings.NewReader(stdin)
+		cmd.WaitDelay = 500 * time.Millisecond
+		cmd.SysProcAttr = iso.attr
+		stdout = &limitedBuffer{max: p.MaxOutput}
+		stderr = &limitedBuffer{max: p.MaxOutput}
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+
+		start = time.Now()
+		err := cmd.Start()
+		if err == nil {
+			break
+		}
+		if errors.Is(err, exec.ErrNotFound) || idx == len(levels)-1 {
+			return RunResult{}, err // mis. python3 tidak ditemukan
+		}
+		// Platform menolak isolasi ini (umum di PaaS): turun satu tingkat, permanen.
+		if p.level.CompareAndSwap(int32(idx), int32(idx+1)) {
+			log.Printf("sandbox: isolasi %q tidak tersedia (%v), pakai %q", iso.name, err, levels[idx+1].name)
+		}
+	}
+	runErr := cmd.Wait()
 	elapsed := time.Since(start)
 
 	if ctx.Err() != nil { // klien membatalkan request

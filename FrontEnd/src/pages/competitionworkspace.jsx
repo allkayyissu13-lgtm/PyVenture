@@ -1,19 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { Navigate, useParams } from "react-router-dom";
+import { useRef, useState } from "react";
+import { useParams } from "react-router-dom";
 import Navbar from "../components/Navbar.jsx";
 import LiveStandings from "../components/LiveStandings.jsx";
-import {
-  formatRupiah,
-  getCompetition,
-  getSolvedProblems,
-  markProblemSolved,
-  rankOf,
-} from "../data/competitions.js";
-import { judgeAll, runPython, warmUp } from "../lib/judge.js";
+import PageState from "../components/PageState.jsx";
+import { getCompetition, getCompetitionLeaderboard, runProblem, submitProblem } from "../lib/api.js";
+import { formatRupiah } from "../lib/format.js";
+import { useApi } from "../lib/useApi.js";
 import { formatRemaining, useNow } from "../lib/useNow.js";
 import "./competitionworkspace.css";
 
-/* Abaikan spasi di akhir baris dan baris kosong di akhir (sama seperti judge.js) */
+/* Abaikan spasi di akhir baris dan baris kosong di akhir (sama seperti penilai server) */
 const norm = (s) =>
   String(s ?? "")
     .replace(/\r/g, "")
@@ -25,7 +21,11 @@ const norm = (s) =>
 const oneLine = (s) => String(s ?? "").trim().split("\n").join(" ⏎ ");
 
 const STATUS = { ok: "SUKSES", wrong: "GAGAL", error: "ERROR", timeout: "WAKTU HABIS" };
-const STATUS_LONG = { wrong: "output tidak sesuai", error: "terjadi error", timeout: "waktu habis" };
+const VERDICT = {
+  wrong_answer: "output tidak sesuai",
+  runtime_error: "terjadi error",
+  timeout: "waktu habis",
+};
 
 const loadDraft = (key, fallback) => {
   try {
@@ -89,15 +89,15 @@ function Sample({ n, sample }) {
       <span className="cw-io-label">Input:</span>
       <pre className="cw-io">{sample.input.trimEnd()}</pre>
       <span className="cw-io-label">Output:</span>
-      <pre className="cw-io">{sample.output}</pre>
+      <pre className="cw-io">{sample.expected}</pre>
     </section>
   );
 }
 
-/* ---------- Editor + penilaian satu soal ---------- */
-function Solver({ comp, problem, ended, solved, onSolved }) {
-  const draftKey = "pyventure-comp-draft-" + comp.id + "-" + problem.id;
-  const starter = problem.starter ?? "";
+/* ---------- Editor + penilaian satu soal (semua dijalankan di server) ---------- */
+function Solver({ comp, problem, ended, onSubmitted }) {
+  const draftKey = "pyventure-comp-draft-" + comp.slug + "-" + problem.label;
+  const starter = problem.starter_code ?? "";
 
   const [code, setCode] = useState(() => loadDraft(draftKey, starter));
   const [sampleRun, setSampleRun] = useState(null);
@@ -110,23 +110,18 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
   const gutterRef = useRef(null);
   const escapeTab = useRef(false);
 
-  // Mulai memuat Python di latar belakang
-  useEffect(() => {
-    warmUp();
-  }, []);
-
-  // Simpan kode supaya tidak hilang saat pindah soal
-  useEffect(() => {
+  const changeCode = (value) => {
+    setCode(value);
     try {
-      sessionStorage.setItem(draftKey, code);
+      sessionStorage.setItem(draftKey, value); // supaya tidak hilang saat pindah soal
     } catch {
       /* abaikan */
     }
-  }, [code, draftKey]);
+  };
 
   const lineCount = Math.max(14, code.split("\n").length);
 
-  /* Jalankan kode terhadap sample */
+  /* Jalankan kode terhadap setiap sample */
   const runSamples = async () => {
     if (busy) return;
     if (!code.trim()) {
@@ -136,26 +131,31 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
     setNotice("");
     setFinal(null);
     setBusy("run");
+    try {
+      let ms = 0;
+      const results = [];
+      for (const s of problem.samples) {
+        const r = await runProblem(comp.slug, problem.label, code, s.input);
+        ms += r.time_ms;
+        let status = "ok";
+        if (r.timed_out) status = "timeout";
+        else if (r.exit_code !== 0) status = "error";
+        else if (norm(r.stdout) !== norm(s.expected)) status = "wrong";
 
-    const t0 = performance.now();
-    const results = [];
-    for (const s of problem.samples) {
-      const r = await runPython(code, s.input);
-      let status = "ok";
-      if (r.timeout) status = "timeout";
-      else if (r.error) status = "error";
-      else if (norm(r.stdout) !== norm(s.output)) status = "wrong";
-
-      let got = r.stdout;
-      if (r.timeout) got = "(waktu habis)";
-      else if (r.error) got = r.error.trim().split("\n").pop();
-      results.push({ status, expected: s.output, got });
+        let got = r.stdout;
+        if (r.timed_out) got = "(waktu habis)";
+        else if (r.exit_code !== 0) got = r.stderr.trim().split("\n").pop();
+        results.push({ status, expected: s.expected, got });
+      }
+      setSampleRun({ results, secs: ms / 1000 });
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setBusy(null);
     }
-    setSampleRun({ results, secs: (performance.now() - t0) / 1000 });
-    setBusy(null);
   };
 
-  /* Nilai terhadap sample + test case tersembunyi */
+  /* Nilai terhadap semua test case (termasuk yang tersembunyi) */
   const submit = async () => {
     if (busy || ended) return;
     if (!code.trim()) {
@@ -164,27 +164,20 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
     }
     setNotice("");
     setBusy("submit");
-
-    const was = solved.includes(problem.id);
-    const results = await judgeAll(code, [...problem.samples, ...problem.testCases]);
-    const passed = results.filter((r) => r.ok).length;
-    const accepted = passed === results.length;
-    const firstFail = results.find((r) => !r.ok);
-
-    setFinal({
-      accepted,
-      passed,
-      total: results.length,
-      fresh: !was,
-      failType: firstFail ? firstFail.status : null,
-    });
-    if (accepted) onSolved(problem.id);
-    setBusy(null);
+    try {
+      const r = await submitProblem(comp.slug, problem.label, code);
+      setFinal({ ...r, fresh: !problem.solved });
+      onSubmitted();
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setBusy(null);
+    }
   };
 
   const reset = () => {
     if (code !== starter && !window.confirm("Kembalikan kode awal? Perubahanmu akan hilang.")) return;
-    setCode(starter);
+    changeCode(starter);
   };
 
   const handleKeyDown = (e) => {
@@ -205,7 +198,7 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
       e.preventDefault();
       const ta = e.target;
       const { selectionStart: s, selectionEnd: end } = ta;
-      setCode(code.slice(0, s) + "    " + code.slice(end));
+      changeCode(code.slice(0, s) + "    " + code.slice(end));
       requestAnimationFrame(() => {
         ta.selectionStart = ta.selectionEnd = s + 4;
       });
@@ -215,17 +208,16 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
   };
 
   const okCount = sampleRun ? sampleRun.results.filter((r) => r.status === "ok").length : 0;
-  const isSolved = solved.includes(problem.id);
 
   return (
     <section className="cw-ide" aria-label="Editor kode">
       <div className="cw-ide-bar">
         <span className="cw-file">
           <span className="cw-lang">
-            <Ic name="code" size={12} /> Python 3.12
+            <Ic name="code" size={12} /> Python {comp.python_version}
           </span>
           solution.py
-          {isSolved && (
+          {problem.solved && (
             <span className="cw-solved">
               <Ic name="check" size={10} /> Selesai
             </span>
@@ -269,7 +261,7 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
         <textarea
           className="cw-textarea"
           value={code}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => changeCode(e.target.value)}
           onKeyDown={handleKeyDown}
           onScroll={(e) => {
             if (gutterRef.current) gutterRef.current.scrollTop = e.target.scrollTop;
@@ -314,19 +306,11 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
         )}
 
         {final && (
-          <div className={"cw-final " + (final.accepted ? "is-ok" : "is-bad")} role="status">
-            {final.accepted
-              ? "Jawaban diterima! Semua " +
-                final.total +
-                " test case lolos." +
-                (final.fresh ? " +" + problem.points.toLocaleString("en-US") + " pts" : "")
-              : "Belum tepat: " +
-                final.passed +
-                "/" +
-                final.total +
-                " test case lolos" +
-                (final.failType ? " (" + STATUS_LONG[final.failType] + ")" : "") +
-                "."}
+          <div className={"cw-final " + (final.status === "accepted" ? "is-ok" : "is-bad")} role="status">
+            {final.status === "accepted"
+              ? `Jawaban diterima! Semua ${final.total} test case lolos.` +
+                (final.fresh ? ` +${problem.points.toLocaleString("id-ID")} pts` : " (soal ini sudah dinilai sebelumnya)")
+              : `Belum tepat: ${final.passed}/${final.total} test case lolos (${VERDICT[final.status] ?? "gagal"}).`}
           </div>
         )}
       </div>
@@ -344,160 +328,159 @@ function Solver({ comp, problem, ended, solved, onSolved }) {
 }
 
 /* ---------- Ruang pengerjaan ---------- */
-function Workspace({ comp }) {
+function Workspace({ comp, board, reload }) {
   const now = useNow();
-  const time = formatRemaining(comp.endsAt - now);
-  const ended = time === null;
-
+  const target = comp.state === "upcoming" ? comp.starts_at : comp.ends_at;
+  const time = formatRemaining(Date.parse(target) - now);
+  const ended = comp.state === "finished" || (comp.state === "running" && time === null);
   const [index, setIndex] = useState(0);
-  const [solved, setSolved] = useState(() => getSolvedProblems(comp.id));
 
-  const problem = comp.problems[index];
-  const solvedCount = comp.problems.filter((p) => solved.includes(p.id)).length;
-  const myPts = comp.problems.filter((p) => solved.includes(p.id)).reduce((sum, p) => sum + p.points, 0);
-
-  const me = {
-    name: "Kamu (Explorer)",
-    initials: "KM",
-    // avatar: "/foto-profil.jpg", // opsional: isi untuk menampilkan foto
-    pts: myPts,
-    rank: rankOf(comp.standings, myPts),
-    sub: solvedCount + "/" + comp.problems.length + " Soal Selesai",
-  };
-
-  const handleSolved = (problemId) => {
-    markProblemSolved(comp.id, problemId);
-    setSolved(getSolvedProblems(comp.id));
-  };
+  const problems = comp.problems ?? [];
+  const problem = problems[index];
 
   return (
-    <div className="cw-page">
-      <Navbar active="kompetisi" />
+    <main className="cw-main">
+      {/* ---------- Header ---------- */}
+      <header className="cw-head">
+        <div>
+          <span className={"cw-live" + (ended ? " is-ended" : "")}>
+            <i /> {ended ? "Selesai" : comp.state === "upcoming" ? "Segera Dimulai" : "Sedang Berlangsung"}
+          </span>
+          <h1 className="cw-title">{comp.title}</h1>
+          <p className="cw-desc">{comp.subtitle}</p>
+        </div>
 
-      <main className="cw-main">
-        {/* ---------- Header ---------- */}
-        <header className="cw-head">
-          <div>
-            <span className={"cw-live" + (ended ? " is-ended" : "")}>
-              <i /> {ended ? "Selesai" : "Sedang Berlangsung"}
-            </span>
-            <h1 className="cw-title">{comp.name}</h1>
-            <p className="cw-desc">{comp.desc}</p>
+        <div className="cw-head-stats">
+          <div className="cw-box">
+            <span className="cw-label">{comp.state === "upcoming" ? "Dimulai Dalam" : "Sisa Waktu"}</span>
+            <strong className="cw-timer" role="timer">
+              <Ic name="clock" size={15} /> {time ?? "00:00:00"}
+            </strong>
           </div>
-
-          <div className="cw-head-stats">
-            <div className="cw-box">
-              <span className="cw-label">Sisa Waktu</span>
-              <strong className="cw-timer" role="timer">
-                <Ic name="clock" size={15} /> {time ?? "00:00:00"}
-              </strong>
-            </div>
-            <div className="cw-box">
-              <span className="cw-label">Total Hadiah Pool</span>
-              <strong className="cw-prize">{formatRupiah(comp.prizePool)}</strong>
-              {comp.rewardNote && <span className="cw-prize-note">{comp.rewardNote}</span>}
-            </div>
+          <div className="cw-box">
+            <span className="cw-label">Total Hadiah Pool</span>
+            <strong className="cw-prize">{formatRupiah(comp.prize_pool)}</strong>
+            {comp.reward_note && <span className="cw-prize-note">{comp.reward_note}</span>}
           </div>
-        </header>
+        </div>
+      </header>
 
-        <div className="cw-grid">
-          {/* ---------- Aturan & soal ---------- */}
-          <aside className="cw-panel cw-left" aria-label="Aturan dan soal">
-            <div className="cw-rules">
-              <h2>Aturan Kompetisi</h2>
-              {comp.rules.length > 0 ? (
+      <div className="cw-grid">
+        {/* ---------- Aturan & soal ---------- */}
+        <aside className="cw-panel cw-left" aria-label="Aturan dan soal">
+          <div className="cw-rules">
+            <h2>Aturan Kompetisi</h2>
+            {comp.description && <p>{comp.description}</p>}
+            {comp.rules.length > 0 ? (
+              <ul>
+                {comp.rules.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            ) : (
+              <p>Belum ada aturan.</p>
+            )}
+            {comp.scoring_rules.length > 0 && (
+              <details>
+                <summary>Sistem Penilaian (maks {comp.max_score.toLocaleString("id-ID")} pts)</summary>
                 <ul>
-                  {comp.rules.map((r, i) => (
-                    <li key={i}>{r}</li>
+                  {comp.scoring_rules.map((r) => (
+                    <li key={r}>{r}</li>
                   ))}
                 </ul>
-              ) : (
-                <p>Belum ada aturan.</p>
-              )}
-            </div>
-
-            {problem ? (
-              <>
-                <nav className="cw-chips" aria-label="Pilih soal">
-                  {comp.problems.map((p, i) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={
-                        "cw-chip-btn" +
-                        (i === index ? " is-active" : "") +
-                        (solved.includes(p.id) ? " is-done" : "")
-                      }
-                      aria-current={i === index ? "true" : undefined}
-                      aria-label={"Soal " + (i + 1) + (solved.includes(p.id) ? ", selesai" : "")}
-                      onClick={() => setIndex(i)}
-                    >
-                      {solved.includes(p.id) ? "✓ " : ""}S{i + 1}
-                    </button>
-                  ))}
-                </nav>
-
-                <section className="cw-problem" aria-label="Soal kompetisi">
-                  <span className="cw-label">Soal Kompetisi</span>
-                  <div className="cw-statement">
-                    <strong>
-                      {index + 1}. {problem.title}
-                    </strong>
-                    <p>{problem.description}</p>
-                    {problem.inputFormat && (
-                      <p>
-                        <b>Masukan:</b> {problem.inputFormat}
-                      </p>
-                    )}
-                    {problem.outputFormat && (
-                      <p>
-                        <b>Keluaran:</b> {problem.outputFormat}
-                      </p>
-                    )}
-                  </div>
-                </section>
-
-                {problem.samples.map((s, i) => (
-                  <Sample key={problem.id + "-" + i} n={i + 1} sample={s} />
-                ))}
-              </>
-            ) : (
-              <p className="cw-empty">Soal belum ditambahkan untuk kompetisi ini.</p>
+              </details>
             )}
-          </aside>
+          </div>
 
-          {/* ---------- Editor ---------- */}
           {problem ? (
-            <Solver
-              key={comp.id + "-" + problem.id}
-              comp={comp}
-              problem={problem}
-              ended={ended}
-              solved={solved}
-              onSolved={handleSolved}
-            />
+            <>
+              <nav className="cw-chips" aria-label="Pilih soal">
+                {problems.map((p, i) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className={"cw-chip-btn" + (i === index ? " is-active" : "") + (p.solved ? " is-done" : "")}
+                    aria-current={i === index ? "true" : undefined}
+                    aria-label={"Soal " + p.label + (p.solved ? ", selesai" : "")}
+                    onClick={() => setIndex(i)}
+                  >
+                    {p.solved ? "✓ " : ""}S{p.label}
+                  </button>
+                ))}
+              </nav>
+
+              <section className="cw-problem" aria-label="Soal kompetisi">
+                <span className="cw-label">
+                  Soal {problem.label} • {problem.points.toLocaleString("id-ID")} pts
+                </span>
+                <div className="cw-statement">
+                  <strong>{problem.title}</strong>
+                  <p>{problem.description}</p>
+                  {problem.input_format && (
+                    <p>
+                      <b>Masukan:</b> {problem.input_format}
+                    </p>
+                  )}
+                  {problem.output_format && (
+                    <p>
+                      <b>Keluaran:</b> {problem.output_format}
+                    </p>
+                  )}
+                  {problem.constraints.length > 0 && (
+                    <p>
+                      <b>Batasan:</b> {problem.constraints.join("; ")}
+                    </p>
+                  )}
+                </div>
+              </section>
+
+              {problem.samples.map((s, i) => (
+                <Sample key={problem.label + "-" + i} n={i + 1} sample={s} />
+              ))}
+            </>
           ) : (
-            <section className="cw-ide cw-ide-empty" aria-label="Editor kode">
-              <p>Editor akan aktif setelah soal ditambahkan.</p>
-            </section>
+            <p className="cw-empty">
+              {comp.state === "upcoming"
+                ? "Soal akan muncul saat kompetisi dimulai."
+                : "Soal belum ditambahkan untuk kompetisi ini."}
+            </p>
           )}
+        </aside>
 
-          {/* ---------- Peringkat ---------- */}
-          <LiveStandings entries={comp.standings} me={me} />
-        </div>
-      </main>
+        {/* ---------- Editor ---------- */}
+        {problem ? (
+          <Solver key={problem.label} comp={comp} problem={problem} ended={ended} onSubmitted={reload} />
+        ) : (
+          <section className="cw-ide cw-ide-empty" aria-label="Editor kode">
+            <p>Editor akan aktif setelah soal tersedia.</p>
+          </section>
+        )}
 
-      <footer className="cw-footer">
-        © 2026 PyVenture Expedition Corp. All rights reserved. Built for deep-flow learning.
-      </footer>
-    </div>
+        {/* ---------- Peringkat ---------- */}
+        <LiveStandings entries={board.entries} me={board.me} />
+      </div>
+    </main>
   );
 }
 
 /* ---------- Pembungkus: ambil kompetisi dari URL ---------- */
 export default function CompetitionWorkspace() {
-  const { id } = useParams();
-  const comp = getCompetition(id);
-  if (!comp) return <Navigate to="/kompetisi" replace />;
-  return <Workspace key={comp.id} comp={comp} />;
+  const { slug } = useParams();
+  const { data, error, reload } = useApi(
+    () => Promise.all([getCompetition(slug), getCompetitionLeaderboard(slug)]),
+    [slug],
+  );
+  return (
+    <div className="cw-page">
+      <Navbar active="kompetisi" />
+      {data ? (
+        <Workspace key={slug} comp={data[0]} board={data[1]} reload={reload} />
+      ) : (
+        <PageState error={error} onRetry={reload} backTo="/kompetisi" backLabel="Kembali ke Kompetisi" />
+      )}
+      <footer className="cw-footer">
+        © 2026 PyVenture Expedition Corp. All rights reserved. Built for deep-flow learning.
+      </footer>
+    </div>
+  );
 }

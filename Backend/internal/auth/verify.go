@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"pyventure/internal/httpx"
+	"pyventure/internal/mailer"
 )
 
 // Kode berlaku 10 menit, kirim ulang minimal tiap 60 detik (diatur di SQL di bawah),
@@ -65,10 +66,26 @@ func (s *Service) sendCode(ctx context.Context, profileID, email string) error {
 	if err != nil {
 		return err
 	}
-	body := fmt.Sprintf(
-		"Halo, petualang!\r\n\r\nKode verifikasi PyVenture kamu: %s\r\n\r\n"+
-			"Kode berlaku 10 menit. Jika kamu tidak mendaftar, abaikan email ini.\r\n", code)
-	return s.Mail.Send(email, "Kode verifikasi PyVenture", body)
+	return s.Mail.Send(verificationEmail(email, code))
+}
+
+// verificationEmail: versi teks + HTML sederhana. Kode hanya berisi angka,
+// jadi aman disisipkan langsung ke HTML.
+func verificationEmail(to, code string) mailer.Message {
+	text := fmt.Sprintf("Halo, petualang!\r\n\r\nKode verifikasi PyVenture kamu: %s\r\n\r\n"+
+		"Kode berlaku 10 menit. Jika kamu tidak mendaftar, abaikan email ini.\r\n", code)
+	html := fmt.Sprintf(`<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1f2933">
+<table role="presentation" width="100%%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="420" cellpadding="0" cellspacing="0" style="max-width:420px;background:#ffffff;border-radius:12px;padding:32px">
+<tr><td>
+<p style="margin:0 0 8px;font-size:18px;font-weight:bold">Halo, petualang!</p>
+<p style="margin:0 0 20px;font-size:15px;line-height:1.5">Masukkan kode ini untuk memverifikasi akun PyVenture kamu:</p>
+<p style="margin:0 0 20px;font-size:34px;font-weight:bold;letter-spacing:8px;text-align:center;font-family:'Courier New',monospace">%s</p>
+<p style="margin:0;font-size:13px;line-height:1.5;color:#616e7c">Kode berlaku 10 menit. Jika kamu tidak mendaftar, abaikan email ini.</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>`, code)
+	return mailer.Message{To: to, Subject: "Kode verifikasi PyVenture: " + code, Text: text, HTML: html}
 }
 
 // Verify: POST /api/auth/verify  {"email": "...", "code": "123456"}

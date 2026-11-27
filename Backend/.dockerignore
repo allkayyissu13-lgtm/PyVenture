@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+pyventure
+*.md
+migrations
+.git

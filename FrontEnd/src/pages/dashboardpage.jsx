@@ -1,49 +1,27 @@
 import { Link } from "react-router-dom";
 import Navbar from "../components/Navbar.jsx";
+import PageState from "../components/PageState.jsx";
+import { getLeaderboard, getProgress } from "../lib/api.js";
+import { useApi } from "../lib/useApi.js";
 import "./dashboardpage.css";
-
-/* ---------- Data contoh (ganti dengan data dari API kamu) ---------- */
-const USER = { name: "Nama Pengguna", handle: "@username", level: 7, xp: 850, xpMax: 1100 };
-
-const STATS = [
-  { label: "Total Poin", value: "850", note: "", icon: "bolt" },
-  { label: "Streak", value: "14 Hari", note: "Aktif berturut", icon: "flame", hot: true },
-  { label: "Akurasi", value: "94%", note: "Total Quest", icon: "target" },
-  { label: "Quest", value: "5", note: "/ 6 Modul", icon: "check" },
-];
-
-const BADGES = [
-  { level: 1, name: "Novice", xp: "+50", tone: "blue", icon: "code", done: true },
-  { level: 2, name: "Apprentice", xp: "+120", tone: "copper", icon: "star", done: true, hot: true },
-  { level: 3, name: "Coder", xp: "+200", tone: "steel", icon: "shield", done: true },
-  { level: 4, name: "Expert", xp: "+250", tone: "blue", icon: "bolt", done: true },
-  { level: 5, name: "Master", xp: "+300", tone: "copper", icon: "star", done: true, hot: true },
-  { level: 6, name: "Grandmaster", xp: "+500", tone: "locked", icon: "lock", done: false, progress: 7, total: 30 },
-];
-
-/* Podium berurutan: peringkat 2, 1, 3 (urutan tampil) */
-const LEADERBOARD = {
-  podium: [
-    { rank: 2, name: "Fauzi", xp: "4,120" },
-    { rank: 1, name: "Sihotang", xp: "4,890" },
-    { rank: 3, name: "Azahra", xp: "3,990" },
-  ],
-  ranking: [
-    { rank: 4, name: "Lionel Ashley", xp: "3,710" },
-    { rank: 5, name: "Dzakwan Hibrizi", xp: "3,640" },
-    { rank: 6, name: "Barra Allapydya", xp: "3,510" },
-    { rank: 7, name: "Rushwa Bava", xp: "3,450", me: true, note: "Naik +1 Rank" },
-    { rank: 8, name: "Indah Winatha", xp: "3,300" },
-  ],
-};
 
 const initials = (name) =>
   name
-    .split(" ")
+    .split(/[\s._-]+/)
+    .filter(Boolean)
     .map((w) => w[0])
     .join("")
     .slice(0, 2)
     .toUpperCase();
+
+const fmt = (n) => n.toLocaleString("id-ID");
+
+// Tampilan badge per kategori (ikon & warna)
+const BADGE_LOOK = {
+  module: { icon: "code", tone: "blue" },
+  achievement: { icon: "star", tone: "copper" },
+  endgame: { icon: "trophy", tone: "steel" },
+};
 
 /* ---------- Ikon ---------- */
 const PATHS = {
@@ -78,168 +56,179 @@ const Icon = ({ name, size = 14, solid = false }) => (
 
 /* ---------- Halaman ---------- */
 export default function DashboardPage() {
-  const pct = Math.round((USER.xp / USER.xpMax) * 100);
-  const collected = BADGES.filter((b) => b.done).length;
+  const { data, error, reload } = useApi(() => Promise.all([getProgress(), getLeaderboard()]), []);
 
   return (
     <div className="dash-page">
       <Navbar active="home" />
-
-      <div className="dash-shell">
-        {/* ---------- Banner quest ---------- */}
-        <section className="dash-quest" aria-label="Quest aktif">
-          <span className="dash-quest-icon">
-            <Icon name="flag" size={15} />
-          </span>
-          <div className="dash-quest-text">
-            <p className="dash-quest-top">
-              <span className="dash-quest-tag">Expedition Quest</span>
-              <span className="dash-quest-mod">Modul 4 • Judul Modul</span>
-            </p>
-            <strong>Lanjutkan Quest:</strong>
-          </div>
-          <Link to="/quest" className="dash-btn-peach">
-            Mulai Eksekusi <Icon name="play" size={9} solid />
-          </Link>
-        </section>
-
-        <div className="dash-grid">
-          {/* ---------- Kolom kiri ---------- */}
-          <div className="dash-col">
-            <section className="dash-card" aria-label="Profil">
-              <div className="dash-profile-head">
-                <h2 className="dash-profile-name">
-                  {USER.name} <small>({USER.handle})</small>
-                </h2>
-                <span className="dash-profile-xp">
-                  {pct}% • {USER.xp} / {USER.xpMax.toLocaleString("en-US")}
-                </span>
-              </div>
-              <p className="dash-level">Level {USER.level}</p>
-              <div
-                className="dash-progress"
-                role="progressbar"
-                aria-valuenow={pct}
-                aria-valuemin="0"
-                aria-valuemax="100"
-                aria-label="Progres level"
-              >
-                <span style={{ width: pct + "%" }} />
-              </div>
-
-              <div className="dash-stats">
-                {STATS.map((s) => (
-                  <div className={"dash-stat" + (s.hot ? " is-hot" : "")} key={s.label}>
-                    <div className="dash-stat-top">
-                      <span className="dash-stat-label">{s.label}</span>
-                      <Icon name={s.icon} size={11} />
-                    </div>
-                    <strong>{s.value}</strong>
-                    <span className="dash-stat-note">{s.note}</span>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <section className="dash-card is-blue dash-badges-card" aria-label="Badges">
-              <div className="dash-card-head">
-                <h2 className="dash-card-title">
-                  <Icon name="shield" size={14} /> Badges
-                  <span className="dash-muted">• Pencapaian Terbaru</span>
-                </h2>
-                <span className="dash-pill">
-                  {collected} / {BADGES.length} Dikoleksi
-                </span>
-              </div>
-
-              <div className="dash-badges">
-                {BADGES.map((b) => (
-                  <article className={"dash-badge" + (b.done ? "" : " is-locked")} key={b.level}>
-                    <div className="dash-badge-top">
-                      <span className={"dash-badge-icon tone-" + b.tone}>
-                        <Icon name={b.icon} size={13} />
-                      </span>
-                      <span className={"dash-badge-xp" + (b.hot ? " is-hot" : "")}>{b.xp}</span>
-                    </div>
-                    <strong>Level {b.level}</strong>
-                    <span className="dash-badge-sub">{b.name}</span>
-
-                    {b.done ? (
-                      <div className="dash-badge-foot">
-                        <span>Terbuka</span>
-                        <Icon name="check" size={11} />
-                      </div>
-                    ) : (
-                      <div className="dash-badge-progress">
-                        <div className="dash-badge-foot">
-                          <span>Progress</span>
-                          <span>
-                            {b.progress} / {b.total}
-                          </span>
-                        </div>
-                        <div
-                          className="dash-badge-bar"
-                          role="progressbar"
-                          aria-valuenow={b.progress}
-                          aria-valuemin="0"
-                          aria-valuemax={b.total}
-                          aria-label={"Progres Level " + b.level}
-                        >
-                          <span style={{ width: (b.progress / b.total) * 100 + "%" }} />
-                        </div>
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
-            </section>
-          </div>
-
-          {/* ---------- Kolom kanan: leaderboard ---------- */}
-          <section className="dash-card dash-board" aria-label="Leaderboard">
-            <div className="dash-card-head">
-              <h2 className="dash-card-title">
-                <span className="dash-trophy">
-                  <Icon name="trophy" size={14} />
-                </span>{" "}
-                Leaderboard
-              </h2>
-            </div>
-
-            <div className="dash-podium">
-              {LEADERBOARD.podium.map((p) => (
-                <div className={"dash-podium-item rank-" + p.rank} key={p.rank}>
-                  <strong>{p.name}</strong>
-                  <span className="dash-podium-xp">{p.xp}</span>
-                  <span className="dash-podium-rank">{p.rank}</span>
-                  {p.rank === 1 && <span className="dash-podium-tag">Top Coder</span>}
-                </div>
-              ))}
-            </div>
-
-            <ol className="dash-rank-list">
-              {LEADERBOARD.ranking.map((r) => (
-                <li className={r.me ? "is-me" : ""} key={r.rank}>
-                  <span className="dash-rank-no">{r.me ? "#" + r.rank : r.rank}</span>
-                  <span className="dash-avatar">{r.me ? "" : initials(r.name)}</span>
-                  <span className="dash-rank-name">
-                    <b>
-                      {r.name}
-                      {r.me && <span className="dash-sr"> (kamu)</span>}
-                    </b>
-                    {r.note && <small>{r.note}</small>}
-                  </span>
-                  <span className="dash-rank-xp">{r.xp}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
-        </div>
-      </div>
-
+      {data ? (
+        <Dashboard progress={data[0]} board={data[1]} />
+      ) : (
+        <PageState error={error} onRetry={reload} />
+      )}
       <footer className="dash-footer">
         © 2026 PyVenture Expedition Corp. All rights reserved. Built for deep-flow learning.
       </footer>
+    </div>
+  );
+}
+
+function Dashboard({ progress: p, board }) {
+  const span = p.next_level_xp ? p.next_level_xp - p.level_start_xp : 1;
+  const pct = p.next_level_xp ? Math.round(((p.total_xp - p.level_start_xp) / span) * 100) : 100;
+  const earned = p.badges.filter((b) => b.earned_at);
+
+  const stats = [
+    { label: "Total EXP", value: fmt(p.total_xp), note: "dari 900", icon: "bolt" },
+    { label: "Skor", value: fmt(p.total_xp * 10), note: "Leaderboard", icon: "trophy", hot: true },
+    { label: "Tantangan", value: p.exercises_solved, note: "Selesai", icon: "target" },
+    { label: "Modul", value: p.stages_completed, note: `/ ${p.stages_total} Modul`, icon: "check" },
+  ];
+
+  // Podium tampil berurutan peringkat 2, 1, 3
+  const top = board.entries;
+  const podium = [top[1], top[0], top[2]].filter(Boolean);
+  const ranking = top.slice(3);
+  if (board.me && !top.some((e) => e.is_me)) ranking.push(board.me);
+
+  return (
+    <div className="dash-shell">
+      {/* ---------- Banner quest ---------- */}
+      <section className="dash-quest" aria-label="Quest aktif">
+        <span className="dash-quest-icon">
+          <Icon name="flag" size={15} />
+        </span>
+        <div className="dash-quest-text">
+          <p className="dash-quest-top">
+            <span className="dash-quest-tag">Expedition Quest</span>
+            <span className="dash-quest-mod">{p.current_stage_title || "Semua modul selesai"}</span>
+          </p>
+          <strong>{p.current_stage ? "Lanjutkan Quest:" : "Selamat, kamu sudah menamatkan PyVenture!"}</strong>
+        </div>
+        <Link to={p.current_stage ? "/quest" : "/modul"} className="dash-btn-peach">
+          {p.current_stage ? "Mulai Eksekusi" : "Lihat Modul"} <Icon name="play" size={9} solid />
+        </Link>
+      </section>
+
+      <div className="dash-grid">
+        {/* ---------- Kolom kiri ---------- */}
+        <div className="dash-col">
+          <section className="dash-card" aria-label="Profil">
+            <div className="dash-profile-head">
+              <h2 className="dash-profile-name">{p.username}</h2>
+              <span className="dash-profile-xp">
+                {p.next_level_xp ? `${pct}% • ${p.total_xp} / ${p.next_level_xp} EXP` : `${p.total_xp} EXP • Level maksimal`}
+              </span>
+            </div>
+            <p className="dash-level">
+              Level {p.level} • {p.level_name}
+            </p>
+            <div
+              className="dash-progress"
+              role="progressbar"
+              aria-valuenow={pct}
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-label="Progres menuju level berikutnya"
+            >
+              <span style={{ width: pct + "%" }} />
+            </div>
+
+            <div className="dash-stats">
+              {stats.map((s) => (
+                <div className={"dash-stat" + (s.hot ? " is-hot" : "")} key={s.label}>
+                  <div className="dash-stat-top">
+                    <span className="dash-stat-label">{s.label}</span>
+                    <Icon name={s.icon} size={11} />
+                  </div>
+                  <strong>{s.value}</strong>
+                  <span className="dash-stat-note">{s.note}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="dash-card is-blue dash-badges-card" aria-label="Badges">
+            <div className="dash-card-head">
+              <h2 className="dash-card-title">
+                <Icon name="shield" size={14} /> Badges
+                <span className="dash-muted">• Pencapaian</span>
+              </h2>
+              <span className="dash-pill">
+                {earned.length} / {p.badges.length} Dikoleksi
+              </span>
+            </div>
+
+            <div className="dash-badges">
+              {p.badges.map((b) => {
+                const look = BADGE_LOOK[b.category] ?? BADGE_LOOK.module;
+                return (
+                  <article className={"dash-badge" + (b.earned_at ? "" : " is-locked")} key={b.code} title={b.description}>
+                    <div className="dash-badge-top">
+                      <span className={"dash-badge-icon tone-" + (b.earned_at ? look.tone : "locked")}>
+                        <Icon name={b.earned_at ? look.icon : "lock"} size={13} />
+                      </span>
+                    </div>
+                    <strong>{b.name}</strong>
+                    <span className="dash-badge-sub">{b.description}</span>
+                    <div className="dash-badge-foot">
+                      <span>{b.earned_at ? "Terbuka" : "Belum didapat"}</span>
+                      {b.earned_at && <Icon name="check" size={11} />}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* ---------- Kolom kanan: leaderboard ---------- */}
+        <section className="dash-card dash-board" aria-label="Leaderboard">
+          <div className="dash-card-head">
+            <h2 className="dash-card-title">
+              <span className="dash-trophy">
+                <Icon name="trophy" size={14} />
+              </span>{" "}
+              Leaderboard
+            </h2>
+          </div>
+
+          {top.length === 0 ? (
+            <p className="dash-muted">Belum ada peserta yang mengumpulkan poin.</p>
+          ) : (
+            <div className="dash-podium">
+              {podium.map((e) => (
+                <div className={"dash-podium-item rank-" + e.rank} key={e.username}>
+                  <strong>
+                    {e.username}
+                    {e.is_me && <span className="dash-sr"> (kamu)</span>}
+                  </strong>
+                  <span className="dash-podium-xp">{fmt(e.score)}</span>
+                  <span className="dash-podium-rank">{e.rank}</span>
+                  {e.rank === 1 && <span className="dash-podium-tag">Top Coder</span>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <ol className="dash-rank-list">
+            {ranking.map((e) => (
+              <li className={e.is_me ? "is-me" : ""} key={e.username}>
+                <span className="dash-rank-no">{e.is_me ? "#" + e.rank : e.rank}</span>
+                <span className="dash-avatar">{e.is_me ? "" : initials(e.username)}</span>
+                <span className="dash-rank-name">
+                  <b>
+                    {e.username}
+                    {e.is_me && <span className="dash-sr"> (kamu)</span>}
+                  </b>
+                  <small>{e.badges} badge</small>
+                </span>
+                <span className="dash-rank-xp">{fmt(e.score)}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </div>
     </div>
   );
 }

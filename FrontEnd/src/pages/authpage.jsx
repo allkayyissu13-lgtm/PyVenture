@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import logoImg from "../assets/pyventure.png";
+import { useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { login, register } from "../lib/api.js";
 import "./authpage.css";
 
+const logoImg = "/pyventure.png"; // public/ (juga favicon & Navbar)
 
 /* ---------- Ikon ---------- */
 const Svg = ({ children, ...props }) => (
@@ -77,34 +78,32 @@ export default function AuthPage({ mode = "login" }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const { state } = useLocation();
 
-useEffect(() => setError(""), [mode]);
-
+  // App memasang key per mode, jadi state (termasuk error) otomatis bersih saat pindah login <-> register.
   const handleSubmit = async (e) => {
-  e.preventDefault();
-  setError("");
-  setLoading(true);
-  try {
-    if (isLogin) {
-      // TODO: ganti dengan logika login (API) kamu
-      console.log({ email, password, remember });
-      navigate("/dashboard");
-    } else {
-      // TODO: ganti dengan logika register (API) kamu
-      console.log({ username, email, password });
-      navigate("/verify", { state: { email } });
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      if (isLogin) {
+        await login({ email, password }, remember);
+        navigate(state?.from ?? "/dashboard", { replace: true });
+      } else {
+        await register({ username, email, password });
+        navigate("/verify", { state: { email, remember } });
+      }
+    } catch (err) {
+      if (isLogin && err.status === 403) {
+        // sandi benar, tapi email belum diverifikasi
+        navigate("/verify", { state: { email, remember, fromLogin: true } });
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      setLoading(false);
     }
-  } catch (err) {
-    if (err.status === 403) {
-      // sandi benar, tapi email belum diverifikasi
-      navigate("/verify", { state: { email, remember, fromLogin: true } });
-    } else {
-      setError(err.message);
-    }
-  } finally {
-    setLoading(false);
-  }
-};
+  };
 
   const noop = (e) => e.preventDefault(); // placeholder untuk tautan yang belum punya halaman
 

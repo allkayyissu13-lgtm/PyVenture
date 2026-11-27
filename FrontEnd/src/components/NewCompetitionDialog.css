@@ -290,6 +290,7 @@
 /* Tombol */
 .nc-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   padding: 12px 22px 16px;
@@ -335,4 +336,12 @@
   .nc-options {
     padding-left: 0;
   }
+}
+
+.nc-error {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff9c85;
 }

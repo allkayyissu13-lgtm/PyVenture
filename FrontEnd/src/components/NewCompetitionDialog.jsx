@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { slugify } from "../data/competitions.js";
+import { slugify } from "../lib/format.js";
 import "./NewCompetitionDialog.css";
 
 const TITLE_MAX = 60;
 const SUBTITLE_MAX = 140;
 
-export default function NewCompetitionDialog({ onCancel, onCreate }) {
+/* onCreate(data) -> Promise; error = pesan dari server (mis. validasi gagal). */
+export default function NewCompetitionDialog({ onCancel, onCreate, error = "", busy = false }) {
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [creator, setCreator] = useState("");
@@ -65,7 +66,7 @@ export default function NewCompetitionDialog({ onCancel, onCreate }) {
 
   const submit = (e) => {
     e.preventDefault();
-    onCreate({ title, subtitle, slug: finalSlug, creator, privacy });
+    onCreate({ title, subtitle, slug: finalSlug, created_as: creator, access: privacy });
   };
 
   return (
@@ -206,11 +207,16 @@ export default function NewCompetitionDialog({ onCancel, onCreate }) {
           </div>
 
           <footer className="nc-actions">
+            {error && (
+              <p className="nc-error" role="alert">
+                {error}
+              </p>
+            )}
             <button type="button" className="nc-btn" onClick={onCancel}>
               Cancel
             </button>
-            <button type="submit" className="nc-btn is-primary">
-              Create Competitions
+            <button type="submit" className="nc-btn is-primary" disabled={busy}>
+              {busy ? "Membuat..." : "Create Competitions"}
             </button>
           </footer>
         </form>

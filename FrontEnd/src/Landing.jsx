@@ -1,7 +1,8 @@
 import { Link } from "react-router-dom";
-import logoImg from "./assets/pyventure.png";
 import mountainImg from "./assets/mountain.png";
 import "./Landing.css";
+
+const logoImg = "/pyventure.png"; // public/ (juga favicon & Navbar)
 
 /* ---------- Tanah rumput pixel art ---------- */
 const COLS = 48;

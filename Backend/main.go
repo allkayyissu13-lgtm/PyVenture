@@ -12,11 +12,14 @@ import (
 
 	_ "github.com/lib/pq"
 
+	"pyventure/internal/achievement"
 	"pyventure/internal/auth"
+	"pyventure/internal/competition"
 	"pyventure/internal/config"
 	"pyventure/internal/course"
 	"pyventure/internal/learning"
 	"pyventure/internal/mailer"
+	"pyventure/internal/quiz"
 )
 
 func main() {
@@ -41,14 +44,31 @@ func main() {
 	}
 	cancel()
 
-	authSvc := &auth.Service{DB: db, Secret: []byte(cfg.JWTSecret), TTL: 72 * time.Hour, Mail: mailer.FromEnv()}
-	runner := &learning.PythonRunner{PythonBin: cfg.PythonBin, Timeout: cfg.RunTimeout, MaxOutput: 64 << 10}
+	mail, err := mailer.FromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	authSvc := &auth.Service{DB: db, Secret: []byte(cfg.JWTSecret), TTL: 72 * time.Hour, Mail: mail}
+
+	runner := &learning.PythonRunner{PythonBin: cfg.PythonBin, Timeout: cfg.RunTimeout, MaxOutput: 64 << 10, MemoryMB: cfg.RunMemoryMB}
+	checkCtx, cancelCheck := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := runner.SelfCheck(checkCtx); err != nil {
+		if cfg.IsProduction() {
+			log.Fatal(err)
+		}
+		log.Printf("PERINGATAN: %v", err)
+	}
+	cancelCheck()
+	log.Printf("APP_ENV=%s, sandbox: %s, email: %s", cfg.Env, runner.Isolation(), cfg.MailProvider)
 	judge := learning.NewJudge(runner, cfg.MaxConcurrent) // dipakai bersama Learning & Kompetisi
 	learningRepo := &learning.Repo{DB: db}
 	courseRepo := &course.Repo{DB: db}
-	learningH := learning.NewHandler(learningRepo, judge)
-	learningH.Gate = courseRepo // latihan di stage terkunci tidak bisa dibuka / dikerjakan
+	rewards := &achievement.Service{DB: db}
+
+	learningH := &learning.Handler{Repo: learningRepo, Judge: judge, Gate: courseRepo, Rewards: rewards}
 	courseH := &course.Handler{Repo: courseRepo}
+	quizH := &quiz.Handler{DB: db, Stages: courseRepo, Rewards: rewards}
+	competitionH := &competition.Handler{Repo: &competition.Repo{DB: db}, Learning: learningRepo, Judge: judge}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -58,12 +78,13 @@ func main() {
 	mux.HandleFunc("POST /api/auth/resend", authSvc.Resend)
 	learningH.Routes(mux, authSvc.Require)
 	courseH.Routes(mux, authSvc.Require)
-	// Kompetisi & Leaderboard ditunda: paket internal/competition dan migrations/postponed/
-	// disimpan, tinggal dipasang di sini lagi nanti.
+	quizH.Routes(mux, authSvc.Require)
+	competitionH.Routes(mux, authSvc.Require)
+	rewards.Routes(mux, authSvc.Require)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           cors(cfg.CORSOrigin, logRequests(mux)),
+		Handler:           cors(cfg.CORSOrigins, logRequests(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second, // harus > total waktu penilaian

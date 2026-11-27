@@ -70,6 +70,26 @@
   color: #1f2540;
 }
 
+.result-feedback {
+  margin: 12px 0 0;
+  max-width: 420px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #1f2540;
+}
+
+.result-rules {
+  margin: 16px 0 0;
+  padding: 10px 14px;
+  list-style: none;
+  border-radius: 8px;
+  background: rgba(74, 26, 14, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: #4a1a0e;
+}
+
 /* ---------- Hadiah ---------- */
 .result-rewards {
   display: flex;
@@ -138,6 +158,19 @@
   text-align: right;
 }
 
+/* Penanda status: garis kiri berwarna, tanpa mengubah layout */
+.result-table tbody tr.is-ok th {
+  box-shadow: inset 3px 0 0 #7fd6a4;
+}
+
+.result-table tbody tr.is-ok td {
+  color: #b9f0cf;
+}
+
+.result-table tbody tr:not(.is-ok) th {
+  box-shadow: inset 3px 0 0 #ff9c85;
+}
+
 /* ---------- Tombol ---------- */
 .result-actions {
   position: relative;
@@ -178,11 +211,16 @@
   width: 168px;
 }
 
-.result-btn:hover {
+.result-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.result-btn:hover:not(:disabled) {
   background: #54261a;
 }
 
-.result-btn:active {
+.result-btn:active:not(:disabled) {
   transform: translateY(1px);
 }
 

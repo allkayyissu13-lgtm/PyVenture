@@ -2,15 +2,14 @@ import "./LiveStandings.css";
 
 const initialsOf = (name) =>
   name
-    .replace(/\(.*?\)/g, "")
-    .trim()
-    .split(/\s+/)
+    .split(/[\s._-]+/)
+    .filter(Boolean)
     .map((w) => w[0])
     .join("")
     .slice(0, 2)
     .toUpperCase();
 
-const fmt = (n) => n.toLocaleString("en-US");
+const fmt = (n) => n.toLocaleString("id-ID");
 
 const TrophyIcon = ({ size = 12 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -19,14 +18,14 @@ const TrophyIcon = ({ size = 12 }) => (
   </svg>
 );
 
-/* entries: [{ name, pts }] urut dari poin tertinggi
-   me (opsional): { rank, name, initials, avatar?, pts, sub } */
+/* entries: leaderboard kompetisi dari server [{ rank, username, score, solved, is_me }]
+   me (opsional): baris milik user sendiri (ditampilkan di bawah bila ada). */
 export default function LiveStandings({ entries = [], me = null }) {
   // urutan tampil podium: peringkat 2, 1, 3
   const slots = [
-    { rank: 2, e: entries[1] },
-    { rank: 1, e: entries[0] },
-    { rank: 3, e: entries[2] },
+    { place: 2, e: entries[1] },
+    { place: 1, e: entries[0] },
+    { place: 3, e: entries[2] },
   ];
   const rows = entries.slice(3, 6);
 
@@ -46,9 +45,9 @@ export default function LiveStandings({ entries = [], me = null }) {
       ) : (
         <>
           <div className="ls-podium">
-            {slots.map(({ rank, e }) => (
-              <div className={"ls-slot rank-" + rank} key={rank}>
-                {rank === 1 && (
+            {slots.map(({ place, e }) => (
+              <div className={"ls-slot rank-" + place} key={place}>
+                {place === 1 && (
                   <span className="ls-crown">
                     <TrophyIcon size={14} />
                   </span>
@@ -56,11 +55,11 @@ export default function LiveStandings({ entries = [], me = null }) {
                 {e ? (
                   <>
                     <span className="ls-avatar">
-                      {initialsOf(e.name)}
-                      <b className="ls-badge">{rank}</b>
+                      {initialsOf(e.username)}
+                      <b className="ls-badge">{e.rank}</b>
                     </span>
-                    <strong className="ls-name">{e.name}</strong>
-                    <span className="ls-pts">{fmt(e.pts)}</span>
+                    <strong className="ls-name">{e.username}</strong>
+                    <span className="ls-pts">{fmt(e.score)}</span>
                   </>
                 ) : (
                   <span className="ls-avatar is-empty">—</span>
@@ -72,11 +71,11 @@ export default function LiveStandings({ entries = [], me = null }) {
 
           {rows.length > 0 && (
             <ol className="ls-rows">
-              {rows.map((e, i) => (
-                <li key={e.name}>
-                  <span className="ls-rank">#{i + 4}</span>
-                  <span className="ls-row-name">{e.name}</span>
-                  <span className="ls-row-pts">{fmt(e.pts)} pts</span>
+              {rows.map((e) => (
+                <li key={e.username}>
+                  <span className="ls-rank">#{e.rank}</span>
+                  <span className="ls-row-name">{e.username}</span>
+                  <span className="ls-row-pts">{fmt(e.score)} pts</span>
                 </li>
               ))}
             </ol>
@@ -87,14 +86,12 @@ export default function LiveStandings({ entries = [], me = null }) {
       {me && (
         <div className="ls-me">
           <span className="ls-me-rank">#{me.rank}</span>
-          <span className="ls-me-avatar">
-            {me.avatar ? <img src={me.avatar} alt="" /> : me.initials}
-          </span>
+          <span className="ls-me-avatar">{initialsOf(me.username)}</span>
           <span className="ls-me-name">
-            <b>{me.name}</b>
-            <small>{me.sub}</small>
+            <b>{me.username}</b>
+            <small>{me.solved} soal selesai</small>
           </span>
-          <span className="ls-me-pts">{fmt(me.pts)} pts</span>
+          <span className="ls-me-pts">{fmt(me.score)} pts</span>
         </div>
       )}
     </section>

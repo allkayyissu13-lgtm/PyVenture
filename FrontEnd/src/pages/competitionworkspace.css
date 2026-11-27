@@ -200,6 +200,17 @@
   color: var(--k-muted);
 }
 
+.cw-rules details {
+  margin-top: 8px;
+}
+
+.cw-rules summary {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+}
+
 .cw-chips {
   display: flex;
   flex-wrap: wrap;
